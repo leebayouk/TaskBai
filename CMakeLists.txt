@@ -119,9 +119,8 @@ target_link_libraries(TaskBai PRIVATE
 
 if(MSVC)
     target_compile_options(TaskBai PRIVATE /W4 /permissive- /utf-8 $<$<CONFIG:Release>:/O2;/GL>)
-    target_link_options(TaskBai PRIVATE $<$<CONFIG:Release>:/LTCG;/OPT:REF;/OPT:ICF>)
+    target_link_options(TaskBai PRIVATE /MANIFESTUAC:NO $<$<CONFIG:Release>:/LTCG;/OPT:REF;/OPT:ICF>)
     target_compile_definitions(TaskBai PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-    set_target_properties(TaskBai PROPERTIES VS_DPI_AWARE "PerMonitor")
 endif()
 
 if(TASKBAI_BUILD_TESTS)
