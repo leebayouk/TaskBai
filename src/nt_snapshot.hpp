@@ -61,6 +61,8 @@ struct SystemSnapshot {
     double total_cpu_percent = 0.0;
     uint32_t cpu_current_mhz = 0;
     int32_t cpu_temp_c = -1;
+    int32_t cpu_tjmax_c = -1;
+    std::vector<int32_t> cpu_core_temps_c;
     std::string cpu_temp_source;
     uint32_t total_processes = 0;
     uint32_t total_threads = 0;

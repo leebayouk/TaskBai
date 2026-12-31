@@ -22,6 +22,7 @@ enum class UpdatePhase {
 
 struct UpdateSnapshot {
     UpdatePhase phase = UpdatePhase::Idle;
+    float progress = 0.0f;  // 0.0 .. 1.0
     std::string status_text;
     ReleaseInfo release{};
 };
@@ -39,7 +40,7 @@ public:
     UpdateSnapshot Snapshot() const;
 
 private:
-    void SetState(UpdatePhase phase, std::string text, const ReleaseInfo* rel = nullptr);
+    void SetState(UpdatePhase phase, std::string text, float progress = -1.0f, const ReleaseInfo* rel = nullptr);
     void JoinWorker();
 
     void* wake_event_ = nullptr;

@@ -321,6 +321,8 @@ void SnapshotEngine::CollectOnce() {
     }
     snap->gpu = last_gpu_;
     snap->cpu_temp_c = last_cpu_temp_.temp_c;
+    snap->cpu_tjmax_c = last_cpu_temp_.tjmax_c;
+    snap->cpu_core_temps_c = last_cpu_temp_.core_temps_c;
     snap->cpu_temp_source = last_cpu_temp_.source;
 
     // 5. Process list

@@ -6,8 +6,10 @@
 #include <bcrypt.h>
 #include <winhttp.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <fstream>
+#include <functional>
 #include <vector>
 
 namespace taskbai {
@@ -32,7 +34,13 @@ std::wstring Utf8ToWide(std::string_view s) {
     return out;
 }
 
-bool HttpGetToBuffer(const std::wstring& url, std::vector<uint8_t>& out_data, std::string& out_error, size_t max_bytes = 64 * 1024 * 1024) {
+bool HttpGetToBuffer(
+    const std::wstring& url,
+    std::vector<uint8_t>& out_data,
+    std::string& out_error,
+    size_t max_bytes = 64 * 1024 * 1024,
+    const std::function<void(size_t received, size_t total)>& on_progress = nullptr
+) {
     URL_COMPONENTSW uc{};
     uc.dwStructSize = sizeof(uc);
     wchar_t host[256]{};
@@ -47,7 +55,7 @@ bool HttpGetToBuffer(const std::wstring& url, std::vector<uint8_t>& out_data, st
         return false;
     }
 
-    ScopedWinHttp session{WinHttpOpen(L"TaskBai-Updater/1.1", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0)};
+    ScopedWinHttp session{WinHttpOpen(L"TaskBai-Updater/1.3", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0)};
     if (!session) {
         out_error = "Failed to initialize WinHTTP session.";
         return false;
@@ -88,7 +96,18 @@ bool HttpGetToBuffer(const std::wstring& url, std::vector<uint8_t>& out_data, st
         return false;
     }
 
+    size_t content_length = 0;
+    wchar_t cl_buf[64]{};
+    DWORD cl_bytes = sizeof(cl_buf);
+    if (WinHttpQueryHeaders(req.h, WINHTTP_QUERY_CONTENT_LENGTH, WINHTTP_HEADER_NAME_BY_INDEX, cl_buf, &cl_bytes, WINHTTP_NO_HEADER_INDEX)) {
+        content_length = static_cast<size_t>(_wcstoui64(cl_buf, nullptr, 10));
+    }
+
     out_data.clear();
+    if (content_length > 0 && content_length <= max_bytes) {
+        out_data.reserve(content_length);
+    }
+
     for (;;) {
         DWORD avail = 0;
         if (!WinHttpQueryDataAvailable(req.h, &avail) || avail == 0) break;
@@ -104,6 +123,9 @@ bool HttpGetToBuffer(const std::wstring& url, std::vector<uint8_t>& out_data, st
             return false;
         }
         out_data.resize(prev + read_bytes);
+        if (on_progress) {
+            on_progress(out_data.size(), content_length);
+        }
         if (read_bytes == 0) break;
     }
     return true;
@@ -210,11 +232,14 @@ void AutoUpdater::JoinWorker() {
     }
 }
 
-void AutoUpdater::SetState(UpdatePhase phase, std::string text, const ReleaseInfo* rel) {
+void AutoUpdater::SetState(UpdatePhase phase, std::string text, float progress, const ReleaseInfo* rel) {
     {
         std::lock_guard<std::mutex> lock(mutex_);
         state_.phase = phase;
         state_.status_text = std::move(text);
+        if (progress >= 0.0f) {
+            state_.progress = std::clamp(progress, 0.0f, 1.0f);
+        }
         if (rel != nullptr) {
             state_.release = *rel;
         }
@@ -233,12 +258,12 @@ void AutoUpdater::CheckForUpdatesAsync() {
     if (busy_.exchange(true)) return;
     JoinWorker();
 
-    SetState(UpdatePhase::Checking, "Checking GitHub for updates...");
+    SetState(UpdatePhase::Checking, "Checking GitHub for updates...", 0.0f);
     worker_ = std::thread([this]() {
         std::vector<uint8_t> payload;
         std::string err;
         if (!HttpGetToBuffer(kLatestReleaseUrl, payload, err, 2 * 1024 * 1024)) {
-            SetState(UpdatePhase::Error, "Update check failed: " + err);
+            SetState(UpdatePhase::Error, "Update check failed: " + err, 0.0f);
             busy_.store(false);
             return;
         }
@@ -246,15 +271,15 @@ void AutoUpdater::CheckForUpdatesAsync() {
         const std::string_view json(reinterpret_cast<const char*>(payload.data()), payload.size());
         const ReleaseInfo rel = ParseGithubReleaseJson(json);
         if (!rel.valid) {
-            SetState(UpdatePhase::Error, "Could not parse latest GitHub release metadata.");
+            SetState(UpdatePhase::Error, "Could not parse latest GitHub release metadata.", 0.0f);
             busy_.store(false);
             return;
         }
 
         if (IsNewerVersion(kVersionString, rel.tag_name)) {
-            SetState(UpdatePhase::UpdateAvailable, "New release available: " + rel.tag_name, &rel);
+            SetState(UpdatePhase::UpdateAvailable, "New release available: " + rel.tag_name, 0.0f, &rel);
         } else {
-            SetState(UpdatePhase::UpToDate, "TaskBai v" + std::string(kVersionString) + " is up to date.", &rel);
+            SetState(UpdatePhase::UpToDate, "TaskBai v" + std::string(kVersionString) + " is up to date.", 1.0f, &rel);
         }
         busy_.store(false);
     });
@@ -266,27 +291,39 @@ void AutoUpdater::DownloadAndInstallAsync(void* main_hwnd) {
 
     const UpdateSnapshot cur = Snapshot();
     if (cur.release.zip_download_url.empty()) {
-        SetState(UpdatePhase::Error, "No TaskBai-win64.zip asset found in latest release.");
+        SetState(UpdatePhase::Error, "No TaskBai-win64.zip asset found in latest release.", 0.0f);
         busy_.store(false);
         return;
     }
 
-    SetState(UpdatePhase::Downloading, "Downloading " + cur.release.tag_name + "...");
+    SetState(UpdatePhase::Downloading, "Downloading " + cur.release.tag_name + "...", 0.02f);
     worker_ = std::thread([this, rel = cur.release, main_hwnd]() {
         std::vector<uint8_t> zip_bytes;
         std::string err;
-        if (!HttpGetToBuffer(Utf8ToWide(rel.zip_download_url), zip_bytes, err)) {
-            SetState(UpdatePhase::Error, "Download failed: " + err);
+        float last_reported = 0.0f;
+        auto on_prog = [this, &rel, &last_reported](size_t received, size_t total) {
+            float p = total > 0
+                ? std::clamp(static_cast<float>(received) / static_cast<float>(total), 0.02f, 0.88f)
+                : std::min(0.85f, 0.05f + static_cast<float>(received) / (3.0f * 1024.0f * 1024.0f));
+            if (p - last_reported >= 0.02f || (total > 0 && received >= total)) {
+                last_reported = p;
+                char msg[96]{};
+                std::snprintf(msg, sizeof(msg), "Downloading %s (%d%%)...", rel.tag_name.c_str(), static_cast<int>(p * 100.0f));
+                SetState(UpdatePhase::Downloading, msg, p);
+            }
+        };
+
+        if (!HttpGetToBuffer(Utf8ToWide(rel.zip_download_url), zip_bytes, err, 64 * 1024 * 1024, on_prog)) {
+            SetState(UpdatePhase::Error, "Download failed: " + err, 0.0f);
             busy_.store(false);
             return;
         }
 
-        // Verify SHA-256 against SHA256SUMS.txt if published with the release
         if (!rel.checksums_download_url.empty()) {
-            SetState(UpdatePhase::Verifying, "Verifying SHA-256 checksum...");
+            SetState(UpdatePhase::Verifying, "Verifying SHA-256...", 0.92f);
             std::vector<uint8_t> sum_bytes;
             if (!HttpGetToBuffer(Utf8ToWide(rel.checksums_download_url), sum_bytes, err, 64 * 1024)) {
-                SetState(UpdatePhase::Error, "Failed to download SHA256SUMS.txt: " + err);
+                SetState(UpdatePhase::Error, "Failed to download SHA256SUMS.txt: " + err, 0.0f);
                 busy_.store(false);
                 return;
             }
@@ -296,7 +333,7 @@ void AutoUpdater::DownloadAndInstallAsync(void* main_hwnd) {
             );
             std::string actual;
             if (expected.empty() || !ComputeSha256Hex(zip_bytes, actual) || !HexEqualIgnoreCase(expected, actual)) {
-                SetState(UpdatePhase::Error, "SHA-256 verification failed. Update aborted.");
+                SetState(UpdatePhase::Error, "SHA-256 verification failed. Update aborted.", 0.0f);
                 busy_.store(false);
                 return;
             }
@@ -304,7 +341,7 @@ void AutoUpdater::DownloadAndInstallAsync(void* main_hwnd) {
 
         wchar_t temp_dir[MAX_PATH]{};
         if (GetTempPathW(MAX_PATH, temp_dir) == 0) {
-            SetState(UpdatePhase::Error, "Unable to locate Temp directory.");
+            SetState(UpdatePhase::Error, "Unable to locate Temp directory.", 0.0f);
             busy_.store(false);
             return;
         }
@@ -316,7 +353,7 @@ void AutoUpdater::DownloadAndInstallAsync(void* main_hwnd) {
         {
             std::ofstream out(zip_path, std::ios::binary | std::ios::trunc);
             if (!out.is_open()) {
-                SetState(UpdatePhase::Error, "Unable to write downloaded ZIP to Temp folder.");
+                SetState(UpdatePhase::Error, "Unable to write downloaded ZIP to Temp folder.", 0.0f);
                 busy_.store(false);
                 return;
             }
@@ -326,19 +363,19 @@ void AutoUpdater::DownloadAndInstallAsync(void* main_hwnd) {
         std::wstring self_exe(1024, L'\0');
         const DWORD len = GetModuleFileNameW(nullptr, self_exe.data(), static_cast<DWORD>(self_exe.size()));
         if (len == 0 || len >= self_exe.size()) {
-            SetState(UpdatePhase::Error, "Unable to resolve current TaskBai.exe path.");
+            SetState(UpdatePhase::Error, "Unable to resolve current TaskBai.exe path.", 0.0f);
             busy_.store(false);
             return;
         }
         self_exe.resize(len);
 
         if (!LaunchSelfReplaceScript(zip_path, self_exe)) {
-            SetState(UpdatePhase::Error, "Failed to launch updater swap helper.");
+            SetState(UpdatePhase::Error, "Failed to launch updater swap helper.", 0.0f);
             busy_.store(false);
             return;
         }
 
-        SetState(UpdatePhase::ReadyToRestart, "Applying update and restarting...");
+        SetState(UpdatePhase::ReadyToRestart, "Restarting to apply update...", 1.0f);
         busy_.store(false);
 
         if (main_hwnd != nullptr) {

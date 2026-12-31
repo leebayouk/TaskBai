@@ -15,8 +15,6 @@ struct UserPrefs {
     bool minimize_to_tray = true;
     bool detailed_process_columns = false;
     uint32_t last_tab = 0;
-
-    uint32_t accent_preset = 1;  // 1=Windows 10 Blue default
     bool show_heat_tint = true;
 };
 

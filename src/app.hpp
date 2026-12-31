@@ -22,6 +22,8 @@
 #include <unordered_set>
 #include <vector>
 
+struct ImFont;
+
 namespace taskbai {
 
 enum class ActiveTab {
@@ -37,6 +39,18 @@ enum class ProcessFilterMode {
     All = 0,
     Apps,
     Background
+};
+
+enum class ServiceFilterMode {
+    All = 0,
+    Running,
+    Stopped
+};
+
+enum class StartupFilterMode {
+    All = 0,
+    Enabled,
+    Disabled
 };
 
 enum class ProcessSortColumn {
@@ -131,6 +145,7 @@ private:
     void* wake_event_ = nullptr;
 
     IconCache icon_cache_;
+    ImFont* font_bold_ = nullptr;
     ThemeMode theme_mode_ = ThemeMode::OledDark;
     float clear_color_[4] = {0.0f, 0.0f, 0.0f, 1.0f};
     IfeoStatus ifeo_status_{};
@@ -147,11 +162,14 @@ private:
     bool services_loaded_ = false;
     std::vector<ServiceEntry> service_items_;
     char service_filter_buf_[128]{};
+    ServiceFilterMode service_filter_mode_ = ServiceFilterMode::All;
     std::string service_message_;
     bool service_ok_ = true;
 
     bool startup_loaded_ = false;
     std::vector<StartupItem> startup_items_;
+    char startup_filter_buf_[128]{};
+    StartupFilterMode startup_filter_mode_ = StartupFilterMode::All;
     std::string startup_message_;
     bool startup_ok_ = true;
 
