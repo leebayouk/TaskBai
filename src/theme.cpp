@@ -87,13 +87,13 @@ void ApplyImGuiTheme(ThemeMode mode, uint32_t accent_preset, float out_clear_col
     style.FrameRounding = 6.0f;
     style.PopupRounding = 8.0f;
     style.TabRounding = 6.0f;
-    style.ScrollbarRounding = 8.0f;
+    style.ScrollbarRounding = 6.0f;
     style.GrabRounding = 6.0f;
     style.WindowBorderSize = 0.0f;
     style.ChildBorderSize = 1.0f;
     style.FrameBorderSize = 0.0f;
     style.PopupBorderSize = 1.0f;
-    style.ScrollbarSize = 10.0f;
+    style.ScrollbarSize = 6.0f;
     style.WindowPadding = ImVec2(14.0f, 12.0f);
     style.FramePadding = ImVec2(10.0f, 5.0f);
     style.ItemSpacing = ImVec2(9.0f, 7.0f);
@@ -131,6 +131,10 @@ void ApplyImGuiTheme(ThemeMode mode, uint32_t accent_preset, float out_clear_col
         c[ImGuiCol_Text] = ImVec4(0.067f, 0.067f, 0.067f, 1.00f);
         c[ImGuiCol_TextDisabled] = ImVec4(0.360f, 0.380f, 0.410f, 1.00f);
         c[ImGuiCol_Separator] = ImVec4(0.855f, 0.862f, 0.875f, 1.00f);
+        c[ImGuiCol_ScrollbarBg] = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
+        c[ImGuiCol_ScrollbarGrab] = ImVec4(0.68f, 0.70f, 0.74f, 0.55f);
+        c[ImGuiCol_ScrollbarGrabHovered] = ImVec4(0.54f, 0.57f, 0.62f, 0.80f);
+        c[ImGuiCol_ScrollbarGrabActive] = ImVec4(0.42f, 0.45f, 0.50f, 0.95f);
     } else if (mode == ThemeMode::OledDark) {
         out_clear_color[0] = 0.000f; out_clear_color[1] = 0.000f; out_clear_color[2] = 0.000f; out_clear_color[3] = 1.000f;
         c[ImGuiCol_WindowBg] = ImVec4(0.000f, 0.000f, 0.000f, 1.00f);
@@ -161,6 +165,10 @@ void ApplyImGuiTheme(ThemeMode mode, uint32_t accent_preset, float out_clear_col
         c[ImGuiCol_Text] = ImVec4(0.94f, 0.96f, 0.98f, 1.00f);
         c[ImGuiCol_TextDisabled] = ImVec4(0.54f, 0.60f, 0.68f, 1.00f);
         c[ImGuiCol_Separator] = ImVec4(0.11f, 0.13f, 0.17f, 0.85f);
+        c[ImGuiCol_ScrollbarBg] = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
+        c[ImGuiCol_ScrollbarGrab] = ImVec4(0.28f, 0.32f, 0.39f, 0.55f);
+        c[ImGuiCol_ScrollbarGrabHovered] = ImVec4(0.38f, 0.43f, 0.52f, 0.80f);
+        c[ImGuiCol_ScrollbarGrabActive] = ImVec4(0.48f, 0.54f, 0.64f, 0.95f);
     } else {
         out_clear_color[0] = 0.055f; out_clear_color[1] = 0.063f; out_clear_color[2] = 0.076f; out_clear_color[3] = 1.000f;
         c[ImGuiCol_WindowBg] = ImVec4(0.055f, 0.063f, 0.076f, 1.00f);
@@ -191,6 +199,10 @@ void ApplyImGuiTheme(ThemeMode mode, uint32_t accent_preset, float out_clear_col
         c[ImGuiCol_Text] = ImVec4(0.92f, 0.94f, 0.97f, 1.00f);
         c[ImGuiCol_TextDisabled] = ImVec4(0.58f, 0.64f, 0.72f, 1.00f);
         c[ImGuiCol_Separator] = ImVec4(0.17f, 0.20f, 0.25f, 0.85f);
+        c[ImGuiCol_ScrollbarBg] = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
+        c[ImGuiCol_ScrollbarGrab] = ImVec4(0.34f, 0.39f, 0.48f, 0.55f);
+        c[ImGuiCol_ScrollbarGrabHovered] = ImVec4(0.44f, 0.50f, 0.60f, 0.80f);
+        c[ImGuiCol_ScrollbarGrabActive] = ImVec4(0.54f, 0.61f, 0.72f, 0.95f);
     }
 }
 

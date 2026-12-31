@@ -176,6 +176,64 @@ bool DrawWindowControlButton(const char* id, WinCtrlIcon icon, float w, float h,
     return clicked;
 }
 
+void DrawSmoothAreaChart(
+    const char* id,
+    const std::vector<float>& values,
+    float max_val,
+    const ImVec4& line_col,
+    bool light_theme,
+    float height
+) {
+    const float avail_w = std::max(60.0f, ImGui::GetContentRegionAvail().x);
+    const ImVec2 p0 = ImGui::GetCursorScreenPos();
+    const ImVec2 p1(p0.x + avail_w, p0.y + height);
+    ImGui::InvisibleButton(id, ImVec2(avail_w, height));
+
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImU32 bg_col = ImGui::GetColorU32(light_theme ? ImVec4(0.965f, 0.970f, 0.978f, 1.0f) : ImVec4(0.045f, 0.052f, 0.068f, 0.85f));
+    const ImU32 border_col = ImGui::GetColorU32(light_theme ? ImVec4(0.860f, 0.875f, 0.895f, 1.0f) : ImVec4(0.160f, 0.185f, 0.230f, 0.70f));
+    const ImU32 grid_col = ImGui::GetColorU32(light_theme ? ImVec4(0.860f, 0.875f, 0.900f, 0.65f) : ImVec4(0.220f, 0.250f, 0.310f, 0.35f));
+
+    dl->AddRectFilled(p0, p1, bg_col, 6.0f);
+    for (int g = 1; g <= 3; ++g) {
+        const float gy = p0.y + height * (static_cast<float>(g) / 4.0f);
+        dl->AddLine(ImVec2(p0.x + 1.0f, gy), ImVec2(p1.x - 1.0f, gy), grid_col, 1.0f);
+    }
+
+    if (values.size() >= 2 && max_val > 0.0f) {
+        const size_t n = values.size();
+        const float inner_x0 = p0.x + 2.0f;
+        const float inner_w = std::max(1.0f, avail_w - 4.0f);
+        const float inner_y0 = p0.y + 4.0f;
+        const float inner_h = std::max(1.0f, height - 6.0f);
+
+        std::vector<ImVec2> pts;
+        pts.reserve(n);
+        for (size_t i = 0; i < n; ++i) {
+            const float t = static_cast<float>(i) / static_cast<float>(n - 1);
+            const float norm = std::clamp(values[i] / max_val, 0.0f, 1.0f);
+            pts.emplace_back(inner_x0 + t * inner_w, inner_y0 + (1.0f - norm) * inner_h);
+        }
+
+        const ImU32 fill_col = ImGui::GetColorU32(ImVec4(line_col.x, line_col.y, line_col.z, light_theme ? 0.18f : 0.22f));
+        const float bottom_y = p1.y - 2.0f;
+        for (size_t i = 0; i + 1 < n; ++i) {
+            dl->AddQuadFilled(
+                pts[i],
+                pts[i + 1],
+                ImVec2(pts[i + 1].x, bottom_y),
+                ImVec2(pts[i].x, bottom_y),
+                fill_col
+            );
+        }
+
+        dl->AddPolyline(pts.data(), static_cast<int>(pts.size()), ImGui::GetColorU32(line_col), ImDrawFlags_None, 2.0f);
+        dl->AddCircleFilled(pts.back(), 3.2f, ImGui::GetColorU32(line_col));
+    }
+
+    dl->AddRect(p0, p1, border_col, 6.0f, 0, 1.0f);
+}
+
 void LoadUiFont(float size_px) {
     ImGuiIO& io = ImGui::GetIO();
     io.Fonts->Clear();
@@ -515,18 +573,25 @@ void Application::RenderFrame() {
         ImGuiWindowFlags_NoSavedSettings |
         ImGuiWindowFlags_NoBringToFrontOnFocus;
 
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(1.0f, 1.0f));
+    const float root_round = window_.IsMaximized() ? 0.0f : 8.0f;
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, root_round);
     if (ImGui::Begin("##TaskBaiRoot", nullptr, root_flags)) {
         DrawTitleBar(snap.get());
         DrawNavBar(snap.get());
 
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 8.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 6.0f));
         ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 0.0f);
         ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 0.0f);
         ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
 
-        const ImGuiWindowFlags content_flags = (active_tab_ == ActiveTab::Hardware)
+        const bool lock_outer_scroll =
+            (active_tab_ == ActiveTab::Processes ||
+             active_tab_ == ActiveTab::Hardware ||
+             active_tab_ == ActiveTab::Services ||
+             active_tab_ == ActiveTab::Startup);
+        const ImGuiWindowFlags content_flags = lock_outer_scroll
             ? (ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)
             : ImGuiWindowFlags_None;
 
@@ -545,7 +610,7 @@ void Application::RenderFrame() {
         ImGui::PopStyleColor();
         ImGui::PopStyleVar(3);
 
-        if (!window_.IsMaximized()) {
+        if (!window_.IsMaximized() && !window_.UsesNativeDwmRounding()) {
             ImDrawList* fg_dl = ImGui::GetForegroundDrawList();
             const ImVec2 p0(vp->Pos.x + 0.5f, vp->Pos.y + 0.5f);
             const ImVec2 p1(vp->Pos.x + vp->Size.x - 0.5f, vp->Pos.y + vp->Size.y - 0.5f);
@@ -553,7 +618,7 @@ void Application::RenderFrame() {
         }
     }
     ImGui::End();
-    ImGui::PopStyleVar(2);
+    ImGui::PopStyleVar(3);
 
     ImGui::Render();
     dx11_.BeginFrame(clear_color_);
@@ -585,8 +650,17 @@ void Application::DrawTitleBar(const SystemSnapshot* snap) {
 
     ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 0.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 0.0f);
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, bar_bg);
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
     ImGui::BeginChild("##TitleBar", ImVec2(0.0f, kBarHeight), false, ImGuiWindowFlags_NoScrollbar);
+    {
+        const ImVec2 wp = ImGui::GetWindowPos();
+        const ImVec2 ws = ImGui::GetWindowSize();
+        const float r = window_.IsMaximized() ? 0.0f : 8.0f;
+        ImGui::GetWindowDrawList()->AddRectFilled(
+            wp, ImVec2(wp.x + ws.x, wp.y + ws.y),
+            ImGui::GetColorU32(bar_bg), r, ImDrawFlags_RoundCornersTop
+        );
+    }
 
     const float line_h = ImGui::GetTextLineHeight();
     const float text_y = (kBarHeight - line_h) * 0.5f;
@@ -1020,7 +1094,7 @@ void Application::DrawProcessesTab(const SystemSnapshot* snap) {
         }
         if (active_sel == nullptr) has_selection_ = false;
     }
-    const float footer_reserve = (active_sel != nullptr) ? 34.0f : 0.0f;
+    const float footer_reserve = (active_sel != nullptr) ? 36.0f : 0.0f;
     if (ImGui::BeginTable("##ProcessTable", col_count, tf, ImVec2(0.0f, ImGui::GetContentRegionAvail().y - footer_reserve))) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch | ImGuiTableColumnFlags_DefaultSort, 0.0f, static_cast<ImGuiID>(ProcessSortColumn::Name));
@@ -1082,7 +1156,7 @@ void Application::DrawProcessesTab(const SystemSnapshot* snap) {
                 }
 
                 if (dr.kind == DisplayRow::Kind::AppCluster) {
-                    const float row_h = (prefs_.row_density == 0) ? 21.0f : (prefs_.row_density == 2 ? 28.0f : 24.0f);
+                    constexpr float row_h = 24.0f;
                     ImGui::TableNextRow(ImGuiTableRowFlags_None, row_h);
                     ImGui::TableNextColumn();
 
@@ -1162,7 +1236,7 @@ void Application::DrawProcessesTab(const SystemSnapshot* snap) {
                 }
 
                 const ProcessEntry& p = snap->processes[dr.proc_index];
-                const float row_h = (prefs_.row_density == 0) ? 21.0f : (prefs_.row_density == 2 ? 28.0f : 24.0f);
+                constexpr float row_h = 24.0f;
                 ImGui::TableNextRow(ImGuiTableRowFlags_None, row_h);
                 ImGui::TableNextColumn();
 
@@ -1290,7 +1364,7 @@ void Application::DrawProcessesTab(const SystemSnapshot* snap) {
     }
 
     if (active_sel != nullptr) {
-        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 4.0f);
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 2.0f);
         ImGui::AlignTextToFramePadding();
         ImGui::Text("%s", active_sel->display_name.c_str());
         ImGui::SameLine(0.0f, 6.0f);
@@ -1337,106 +1411,156 @@ void Application::DrawPerformanceTab(const SystemSnapshot* snap) {
         return;
     }
 
-    const ImVec4 accent = AccentImVec4(theme_mode_, prefs_.accent_preset);
+    const bool light = (theme_mode_ == ThemeMode::Light);
+    const ImVec4 cpu_col = AccentImVec4(theme_mode_, prefs_.accent_preset);
+    const ImVec4 ram_col = light ? ImVec4(0.36f, 0.24f, 0.72f, 1.0f) : ImVec4(0.62f, 0.50f, 0.98f, 1.0f);
+    const ImVec4 gpu_col = light ? ImVec4(0.05f, 0.52f, 0.36f, 1.0f) : ImVec4(0.24f, 0.84f, 0.62f, 1.0f);
+    const ImVec4 net_col = light ? ImVec4(0.78f, 0.44f, 0.04f, 1.0f) : ImVec4(0.96f, 0.68f, 0.24f, 1.0f);
+    const ImVec4 dsk_col = light ? ImVec4(0.04f, 0.46f, 0.68f, 1.0f) : ImVec4(0.34f, 0.78f, 0.96f, 1.0f);
 
-    // CPU Card
-    ImGui::BeginChild("##PerfCpuCard", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding);
-    ImGui::TextColored(accent, "CPU");
-    ImGui::SameLine(0.0f, 12.0f);
-    ImGui::Text("%.1f%%", smooth_cpu_);
-    ImGui::SameLine(0.0f, 12.0f);
-    std::string cpu_meta = std::to_string(snap->core_cpu_percent.size()) + " threads";
-    if (snap->cpu_current_mhz > 0) cpu_meta += "   |   " + std::to_string(snap->cpu_current_mhz) + " MHz";
-    if (snap->cpu_temp_c >= 0) cpu_meta += "   |   Temp " + std::to_string(snap->cpu_temp_c) + " C";
-    ImGui::TextDisabled("%s", cpu_meta.c_str());
+    constexpr ImGuiChildFlags card_flags =
+        ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding;
 
-    if (!snap->cpu_history.empty()) {
-        ImGui::PlotLines("##CpuHist", snap->cpu_history.data(), static_cast<int>(snap->cpu_history.size()), 0, nullptr, 0.0f, 100.0f, ImVec2(-1.0f, 68.0f));
-    }
-    if (!smooth_cores_.empty()) {
-        const int cols = std::min<int>(4, static_cast<int>(smooth_cores_.size()));
-        if (ImGui::BeginTable("##CoreGrid", cols, ImGuiTableFlags_SizingStretchSame)) {
-            for (size_t i = 0; i < smooth_cores_.size(); ++i) {
-                ImGui::TableNextColumn();
-                char lbl[48]{};
-                std::snprintf(lbl, sizeof(lbl), "Core %zu  %.0f%%", i, smooth_cores_[i]);
-                ImGui::ProgressBar(std::clamp(smooth_cores_[i] / 100.0f, 0.0f, 1.0f), ImVec2(-1.0f, 17.0f), lbl);
+    // 1. Hero CPU Card
+    ImGui::BeginChild("##PerfCpuCard", ImVec2(0.0f, 0.0f), card_flags);
+    {
+        ImGui::TextColored(cpu_col, "CPU");
+        ImGui::SameLine(0.0f, 10.0f);
+        std::string meta = std::to_string(snap->core_cpu_percent.size()) + " Logical Processors";
+        if (snap->cpu_current_mhz > 0) meta += "   |   " + std::to_string(snap->cpu_current_mhz) + " MHz";
+        ImGui::TextDisabled("%s", meta.c_str());
+
+        if (snap->cpu_temp_c >= 0) {
+            char tbuf[32]{};
+            std::snprintf(tbuf, sizeof(tbuf), "%d C", snap->cpu_temp_c);
+            ImGui::SameLine(0.0f, 10.0f);
+            DrawStatusPill(
+                tbuf,
+                snap->cpu_temp_c >= 80
+                    ? ImVec4(0.86f, 0.22f, 0.20f, light ? 0.18f : 0.30f)
+                    : ImVec4(cpu_col.x, cpu_col.y, cpu_col.z, light ? 0.14f : 0.22f),
+                snap->cpu_temp_c >= 80
+                    ? ImVec4(0.84f, 0.20f, 0.18f, 1.0f)
+                    : cpu_col
+            );
+        }
+
+        char hero[32]{};
+        std::snprintf(hero, sizeof(hero), "%.1f%%", smooth_cpu_);
+        const float hw = ImGui::CalcTextSize(hero).x;
+        ImGui::SameLine();
+        ImGui::SetCursorPosX(ImGui::GetWindowContentRegionMax().x - hw);
+        ImGui::TextColored(cpu_col, "%s", hero);
+
+        DrawSmoothAreaChart("##CpuArea", snap->cpu_history, 100.0f, cpu_col, light, 82.0f);
+
+        if (!smooth_cores_.empty()) {
+            ImGui::Spacing();
+            const int cols = std::min<int>(4, static_cast<int>(smooth_cores_.size()));
+            ImGui::PushStyleColor(ImGuiCol_PlotHistogram, ImVec4(cpu_col.x, cpu_col.y, cpu_col.z, 0.78f));
+            if (ImGui::BeginTable("##CoreGrid", cols, ImGuiTableFlags_SizingStretchSame)) {
+                for (size_t i = 0; i < smooth_cores_.size(); ++i) {
+                    ImGui::TableNextColumn();
+                    char lbl[32]{};
+                    std::snprintf(lbl, sizeof(lbl), "Core %zu  %.0f%%", i, smooth_cores_[i]);
+                    ImGui::ProgressBar(std::clamp(smooth_cores_[i] / 100.0f, 0.0f, 1.0f), ImVec2(-1.0f, 15.0f), lbl);
+                }
+                ImGui::EndTable();
             }
-            ImGui::EndTable();
+            ImGui::PopStyleColor();
         }
     }
     ImGui::EndChild();
 
     ImGui::Spacing();
-
     const float half_w = (ImGui::GetContentRegionAvail().x - 10.0f) * 0.5f;
 
-    // Memory + GPU side by side
-    ImGui::BeginChild("##PerfRamCard", ImVec2(half_w, 0.0f), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding);
-    ImGui::TextColored(accent, "Memory");
-    ImGui::SameLine(0.0f, 10.0f);
-    ImGui::Text("%s / %s (%.1f%%)", FormatBytes(snap->memory.used_phys_bytes).c_str(), FormatBytes(snap->memory.total_phys_bytes).c_str(), smooth_ram_);
-    ImGui::TextDisabled("Commit %s / %s", FormatBytes(snap->memory.used_commit_bytes).c_str(), FormatBytes(snap->memory.total_commit_bytes).c_str());
-    ImGui::ProgressBar(std::clamp(smooth_ram_ / 100.0f, 0.0f, 1.0f), ImVec2(-1.0f, 16.0f));
-    if (!snap->ram_history.empty()) {
-        ImGui::PlotLines("##RamHist", snap->ram_history.data(), static_cast<int>(snap->ram_history.size()), 0, nullptr, 0.0f, 100.0f, ImVec2(-1.0f, 60.0f));
+    // 2. Memory + Graphics Row
+    ImGui::BeginChild("##PerfRamCard", ImVec2(half_w, 0.0f), card_flags);
+    {
+        ImGui::TextColored(ram_col, "Memory");
+        ImGui::SameLine(0.0f, 10.0f);
+        ImGui::TextDisabled("%s / %s", FormatBytes(snap->memory.used_phys_bytes).c_str(), FormatBytes(snap->memory.total_phys_bytes).c_str());
+
+        char hero[32]{};
+        std::snprintf(hero, sizeof(hero), "%.1f%%", smooth_ram_);
+        ImGui::SameLine();
+        ImGui::SetCursorPosX(ImGui::GetWindowContentRegionMax().x - ImGui::CalcTextSize(hero).x);
+        ImGui::TextColored(ram_col, "%s", hero);
+
+        DrawSmoothAreaChart("##RamArea", snap->ram_history, 100.0f, ram_col, light, 68.0f);
+        ImGui::TextDisabled("Committed: %s / %s   |   Available: %s",
+                            FormatBytes(snap->memory.used_commit_bytes).c_str(),
+                            FormatBytes(snap->memory.total_commit_bytes).c_str(),
+                            FormatBytes(snap->memory.avail_phys_bytes).c_str());
     }
     ImGui::EndChild();
 
     ImGui::SameLine(0.0f, 10.0f);
 
-    ImGui::BeginChild("##PerfGpuCard", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding);
-    if (snap->gpu.available) {
-        ImGui::TextColored(accent, "Graphics");
-        ImGui::SameLine(0.0f, 10.0f);
-        ImGui::Text("%.1f%%", smooth_gpu_);
-        ImGui::SameLine(0.0f, 10.0f);
-        ImGui::TextDisabled("%s", snap->gpu.adapter_name.c_str());
-        ImGui::Text("VRAM: %s / %s (%.0f%%)", FormatBytes(snap->gpu.vram_used_bytes).c_str(), FormatBytes(snap->gpu.vram_dedicated_bytes).c_str(), smooth_vram_);
-        if (snap->gpu.has_sensors) {
-            const std::string sl = FormatGpuSensorLine(snap->gpu);
-            if (!sl.empty()) { ImGui::SameLine(0.0f, 10.0f); ImGui::TextDisabled("%s", sl.c_str()); }
+    ImGui::BeginChild("##PerfGpuCard", ImVec2(0.0f, 0.0f), card_flags);
+    {
+        ImGui::TextColored(gpu_col, "Graphics");
+        if (snap->gpu.available) {
+            ImGui::SameLine(0.0f, 10.0f);
+            ImGui::TextDisabled("%s", snap->gpu.adapter_name.c_str());
+
+            char hero[32]{};
+            std::snprintf(hero, sizeof(hero), "%.1f%%", smooth_gpu_);
+            ImGui::SameLine();
+            ImGui::SetCursorPosX(ImGui::GetWindowContentRegionMax().x - ImGui::CalcTextSize(hero).x);
+            ImGui::TextColored(gpu_col, "%s", hero);
+
+            DrawSmoothAreaChart("##GpuArea", snap->gpu_history, 100.0f, gpu_col, light, 68.0f);
+
+            std::string sub = "VRAM: " + FormatBytes(snap->gpu.vram_used_bytes) + " / " + FormatBytes(snap->gpu.vram_dedicated_bytes);
+            if (snap->gpu.has_sensors) {
+                const std::string sl = FormatGpuSensorLine(snap->gpu);
+                if (!sl.empty()) sub += "   |   " + sl;
+            }
+            ImGui::TextDisabled("%s", sub.c_str());
+        } else {
+            ImGui::TextDisabled("No hardware DXGI GPU adapter detected.");
         }
-        ImGui::ProgressBar(std::clamp(smooth_vram_ / 100.0f, 0.0f, 1.0f), ImVec2(-1.0f, 16.0f));
-        if (!snap->gpu_history.empty()) {
-            ImGui::PlotLines("##GpuHist", snap->gpu_history.data(), static_cast<int>(snap->gpu_history.size()), 0, nullptr, 0.0f, 100.0f, ImVec2(-1.0f, 60.0f));
-        }
-    } else {
-        ImGui::TextColored(accent, "Graphics");
-        ImGui::TextDisabled("No hardware DXGI GPU adapter detected.");
     }
     ImGui::EndChild();
 
     ImGui::Spacing();
 
-    // Network + Disk I/O side by side
-    ImGui::BeginChild("##PerfNetCard", ImVec2(half_w, 0.0f), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding);
-    ImGui::TextColored(accent, "Network");
-    ImGui::SameLine(0.0f, 10.0f);
-    ImGui::Text("Down %s   |   Up %s",
-                FormatNetworkMbps(snap->network.recv_bps).c_str(),
-                FormatNetworkMbps(snap->network.sent_bps).c_str());
-    ImGui::TextDisabled("%u active hardware adapter%s", snap->network.active_adapters, snap->network.active_adapters == 1 ? "" : "s");
-    if (!snap->net_history_mbps.empty()) {
+    // 3. Network + Disk I/O Row
+    ImGui::BeginChild("##PerfNetCard", ImVec2(half_w, 0.0f), card_flags);
+    {
+        ImGui::TextColored(net_col, "Network");
+        ImGui::SameLine(0.0f, 10.0f);
+        ImGui::TextDisabled("%u active adapter%s", snap->network.active_adapters, snap->network.active_adapters == 1 ? "" : "s");
+
+        const std::string hero = "Down " + FormatNetworkMbps(snap->network.recv_bps) + "  /  Up " + FormatNetworkMbps(snap->network.sent_bps);
+        ImGui::SameLine();
+        ImGui::SetCursorPosX(ImGui::GetWindowContentRegionMax().x - ImGui::CalcTextSize(hero.c_str()).x);
+        ImGui::TextColored(net_col, "%s", hero.c_str());
+
         float peak = 10.0f;
         for (float v : snap->net_history_mbps) if (v > peak) peak = v;
-        ImGui::PlotLines("##NetHist", snap->net_history_mbps.data(), static_cast<int>(snap->net_history_mbps.size()), 0, nullptr, 0.0f, peak * 1.15f, ImVec2(-1.0f, 58.0f));
+        DrawSmoothAreaChart("##NetArea", snap->net_history_mbps, peak * 1.15f, net_col, light, 62.0f);
     }
     ImGui::EndChild();
 
     ImGui::SameLine(0.0f, 10.0f);
 
-    ImGui::BeginChild("##PerfDiskCard", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding);
-    ImGui::TextColored(accent, "Disk I/O");
-    ImGui::SameLine(0.0f, 10.0f);
-    ImGui::Text("Read %s   |   Write %s",
-                FormatDiskMbPerSec(snap->total_disk_read_bps).c_str(),
-                FormatDiskMbPerSec(snap->total_disk_write_bps).c_str());
-    ImGui::TextDisabled("Total %s", FormatDiskMbPerSec(snap->total_disk_read_bps + snap->total_disk_write_bps).c_str());
-    if (!snap->disk_history_mbps.empty()) {
+    ImGui::BeginChild("##PerfDiskCard", ImVec2(0.0f, 0.0f), card_flags);
+    {
+        ImGui::TextColored(dsk_col, "Disk I/O");
+        ImGui::SameLine(0.0f, 10.0f);
+        ImGui::TextDisabled("Total %s", FormatDiskMbPerSec(snap->total_disk_read_bps + snap->total_disk_write_bps).c_str());
+
+        const std::string hero = "R " + FormatDiskMbPerSec(snap->total_disk_read_bps) + "  /  W " + FormatDiskMbPerSec(snap->total_disk_write_bps);
+        ImGui::SameLine();
+        ImGui::SetCursorPosX(ImGui::GetWindowContentRegionMax().x - ImGui::CalcTextSize(hero.c_str()).x);
+        ImGui::TextColored(dsk_col, "%s", hero.c_str());
+
         float peak = 10.0f;
         for (float v : snap->disk_history_mbps) if (v > peak) peak = v;
-        ImGui::PlotLines("##DiskHist", snap->disk_history_mbps.data(), static_cast<int>(snap->disk_history_mbps.size()), 0, nullptr, 0.0f, peak * 1.15f, ImVec2(-1.0f, 58.0f));
+        DrawSmoothAreaChart("##DiskArea", snap->disk_history_mbps, peak * 1.15f, dsk_col, light, 62.0f);
     }
     ImGui::EndChild();
 }
@@ -1477,7 +1601,8 @@ void Application::DrawHardwareTab(const SystemSnapshot* snap) {
         DrawKeyValueRow("Cores / Threads", std::to_string(cpu.physical_cores) + " Cores / " + std::to_string(cpu.logical_threads) + " Threads");
         DrawKeyValueRow("Clock Speed", "Base " + std::to_string(cpu.max_clock_mhz) + " MHz   |   Current " + std::to_string(cur_mhz) + " MHz");
         const int32_t cpu_temp = (snap != nullptr) ? snap->cpu_temp_c : -1;
-        DrawKeyValueRow("Temperature", cpu_temp >= 0 ? (std::to_string(cpu_temp) + " C (ACPI Thermal Zone)") : "Unavailable (ACPI sensor not exposed)");
+        const std::string temp_src = (snap != nullptr && !snap->cpu_temp_source.empty()) ? (" (" + snap->cpu_temp_source + ")") : "";
+        DrawKeyValueRow("Temperature", cpu_temp >= 0 ? (std::to_string(cpu_temp) + " C" + temp_src) : "Unavailable (requires ACPI WMI or LibreHardwareMonitor)");
         DrawKeyValueRow("Cache", "L1 " + std::to_string(cpu.l1_cache_kb) + " KB   |   L2 " + std::to_string(cpu.l2_cache_kb) + " KB   |   L3 " + std::to_string(cpu.l3_cache_kb) + " KB");
         DrawKeyValueRow("Instructions", cpu.instruction_sets.empty() ? "Standard x64" : cpu.instruction_sets);
         ImGui::EndTable();
@@ -1868,14 +1993,6 @@ void Application::DrawSettingsTab() {
         if (preset < 5) ImGui::SameLine(0.0f, 6.0f);
     }
 
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Row Density:");
-    ImGui::SameLine(110.0f);
-    if (ImGui::RadioButton("Compact", prefs_.row_density == 0)) { prefs_.row_density = 0; SaveUserPrefs(prefs_); }
-    ImGui::SameLine(0.0f, 18.0f);
-    if (ImGui::RadioButton("Normal", prefs_.row_density == 1)) { prefs_.row_density = 1; SaveUserPrefs(prefs_); }
-    ImGui::SameLine(0.0f, 18.0f);
-    if (ImGui::RadioButton("Comfortable", prefs_.row_density == 2)) { prefs_.row_density = 2; SaveUserPrefs(prefs_); }
     ImGui::EndChild();
 
     ImGui::Spacing();

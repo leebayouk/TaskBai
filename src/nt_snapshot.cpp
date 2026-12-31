@@ -181,6 +181,7 @@ void SnapshotEngine::Stop() {
     wake_cv_.notify_all();
     if (worker_.joinable()) worker_.join();
     net_etw_.Stop();
+    cpu_temp_monitor_.reset();
     gpu_monitor_.reset();
 }
 
@@ -312,10 +313,15 @@ void SnapshotEngine::CollectOnce() {
     if (want_gpu || want_sensors) {
         if (!gpu_monitor_) gpu_monitor_ = std::make_unique<GpuMonitor>();
         last_gpu_ = gpu_monitor_->Sample(want_sensors);
-        snap->cpu_current_mhz = QueryCurrentCpuClockMhz();
+        if (want_sensors) {
+            if (!cpu_temp_monitor_) cpu_temp_monitor_ = std::make_unique<CpuTempMonitor>();
+            last_cpu_temp_ = cpu_temp_monitor_->Sample(last_gpu_.cpu_temp_c);
+            snap->cpu_current_mhz = QueryCurrentCpuClockMhz();
+        }
     }
     snap->gpu = last_gpu_;
-    snap->cpu_temp_c = last_gpu_.cpu_temp_c;
+    snap->cpu_temp_c = last_cpu_temp_.temp_c;
+    snap->cpu_temp_source = last_cpu_temp_.source;
 
     // 5. Process list
     ULONG ret_len = 0;

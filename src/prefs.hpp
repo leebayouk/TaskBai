@@ -17,7 +17,6 @@ struct UserPrefs {
     uint32_t last_tab = 0;
 
     uint32_t accent_preset = 1;  // 1=Windows 10 Blue default
-    uint32_t row_density = 1;    // 0=Compact, 1=Normal, 2=Comfortable
     bool show_heat_tint = true;
 };
 

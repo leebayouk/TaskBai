@@ -48,6 +48,7 @@ public:
     void Minimize();
     void Close() const;
     bool IsMaximized() const noexcept;
+    bool UsesNativeDwmRounding() const noexcept { return dwm_native_round_; }
 
 private:
     static LRESULT CALLBACK StaticWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
@@ -70,6 +71,7 @@ private:
     bool always_on_top_ = false;
     bool minimize_to_tray_ = false;
     bool hidden_to_tray_ = false;
+    bool dwm_native_round_ = false;
     int title_bar_height_ = 42;
     int title_bar_buttons_width_ = 280;
 };

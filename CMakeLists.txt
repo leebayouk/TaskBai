@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-project(TaskBai VERSION 1.3.1 LANGUAGES CXX)
+project(TaskBai VERSION 1.3.2 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -88,6 +88,8 @@ add_executable(TaskBai WIN32
     src/net_etw.cpp
     src/gpu_monitor.hpp
     src/gpu_monitor.cpp
+    src/cpu_temp.hpp
+    src/cpu_temp.cpp
     src/hardware_info.hpp
     src/hardware_info.cpp
     src/services_manager.hpp
@@ -127,6 +129,8 @@ target_link_libraries(TaskBai PRIVATE
     winhttp
     bcrypt
     ole32
+    oleaut32
+    wbemuuid
     user32
     gdi32
     shell32

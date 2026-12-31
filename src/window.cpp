@@ -35,11 +35,14 @@ void UpdateRoundedRegion(HWND hwnd) {
     }
 }
 
-void ApplyDwmPreferences(HWND hwnd) {
+bool ApplyDwmPreferences(HWND hwnd) {
     const BOOL dark_mode = TRUE;
     DwmSetWindowAttribute(hwnd, 20, &dark_mode, sizeof(dark_mode));
+    // Windows 11 DWMWA_WINDOW_CORNER_PREFERENCE (33) = DWMWCP_ROUND (2)
+    // Gives hardware-accelerated, anti-aliased rounded corners without jagged GDI masks.
     const DWORD corner_pref = 2;
-    DwmSetWindowAttribute(hwnd, 33, &corner_pref, sizeof(corner_pref));
+    const HRESULT hr = DwmSetWindowAttribute(hwnd, 33, &corner_pref, sizeof(corner_pref));
+    return SUCCEEDED(hr);
 }
 
 uint32_t QueryWindowDpi(HWND hwnd) {
@@ -108,9 +111,9 @@ bool AppWindow::Create(HINSTANCE instance, UINT activate_msg, bool start_minimiz
     if (icon_big_ != nullptr) SendMessageW(hwnd_, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(icon_big_));
     if (icon_small_ != nullptr) SendMessageW(hwnd_, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(icon_small_));
 
-    ApplyDwmPreferences(hwnd_);
+    dwm_native_round_ = ApplyDwmPreferences(hwnd_);
     SetWindowPos(hwnd_, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
-    UpdateRoundedRegion(hwnd_);
+    if (!dwm_native_round_) UpdateRoundedRegion(hwnd_);
 
     if (icon_small_ != nullptr) {
         tray_.Create(hwnd_, icon_small_, L"TaskBai");
@@ -322,7 +325,7 @@ LRESULT AppWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpar
             if (wparam != SIZE_MINIMIZED) {
                 pending_width_ = LOWORD(lparam);
                 pending_height_ = HIWORD(lparam);
-                UpdateRoundedRegion(hwnd);
+                if (!dwm_native_round_) UpdateRoundedRegion(hwnd);
             }
             return 0;
 

@@ -13,6 +13,8 @@ int main() {
     if (!taskbai::ContainsIgnoreCaseAscii("TaskBai.exe", "bai")) return EXIT_FAILURE;
     if (taskbai::KelvinToCelsius(323.15) != 50) return EXIT_FAILURE;
     if (taskbai::KelvinToCelsius(0.0) != -1) return EXIT_FAILURE;
+    if (taskbai::DeciKelvinToCelsius(3232) != 50) return EXIT_FAILURE;
+    if (taskbai::DeciKelvinToCelsius(0) != -1) return EXIT_FAILURE;
     uint32_t parsed_pid = 0;
     if (!taskbai::ParsePdhInstancePid(L"pid_4820_luid_0x00000000_0x0000d123_phys_0_eng_0_engtype_3D", parsed_pid) || parsed_pid != 4820) return EXIT_FAILURE;
     if (taskbai::ParsePdhInstancePid(L"no_pid_here", parsed_pid)) return EXIT_FAILURE;

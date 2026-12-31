@@ -1,5 +1,6 @@
 #pragma once
 
+#include "cpu_temp.hpp"
 #include "gpu_monitor.hpp"
 #include "net_etw.hpp"
 
@@ -60,6 +61,7 @@ struct SystemSnapshot {
     double total_cpu_percent = 0.0;
     uint32_t cpu_current_mhz = 0;
     int32_t cpu_temp_c = -1;
+    std::string cpu_temp_source;
     uint32_t total_processes = 0;
     uint32_t total_threads = 0;
     uint32_t total_handles = 0;
@@ -165,6 +167,8 @@ private:
     std::vector<float> disk_history_mbps_;
     GpuLiveMetrics last_gpu_{};
     std::unique_ptr<GpuMonitor> gpu_monitor_;
+    std::unique_ptr<CpuTempMonitor> cpu_temp_monitor_;
+    CpuTempReading last_cpu_temp_{};
     NetworkEtwTracker net_etw_;
 };
 

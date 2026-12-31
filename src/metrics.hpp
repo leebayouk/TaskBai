@@ -14,6 +14,7 @@ std::string FormatDiskMbPerSec(double bytes_per_sec);
 std::string FormatNetworkMbps(double bytes_per_sec);
 bool ContainsIgnoreCaseAscii(std::string_view haystack, std::string_view needle);
 int32_t KelvinToCelsius(double kelvin);
+int32_t DeciKelvinToCelsius(uint32_t deci_kelvin);
 bool ParsePdhInstancePid(std::wstring_view instance_name, uint32_t& out_pid);
 
 }  // namespace taskbai

@@ -87,6 +87,11 @@ bool ContainsIgnoreCaseAscii(std::string_view haystack, std::string_view needle)
     return false;
 }
 
+int32_t DeciKelvinToCelsius(uint32_t deci_kelvin) {
+    if (deci_kelvin < 2732u || deci_kelvin > 4000u) return -1;
+    return KelvinToCelsius(static_cast<double>(deci_kelvin) / 10.0);
+}
+
 int32_t KelvinToCelsius(double kelvin) {
     if (!std::isfinite(kelvin) || kelvin < 200.0 || kelvin > 420.0) return -1;
     const double c = kelvin - 273.15;

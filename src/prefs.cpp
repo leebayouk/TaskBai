@@ -44,9 +44,7 @@ UserPrefs LoadUserPrefs() {
     if (ReadDword(key, L"DetailedColumns", v)) p.detailed_process_columns = (v != 0);
     if (ReadDword(key, L"LastTab", v)) p.last_tab = v;
     if (ReadDword(key, L"AccentPreset", v) && v <= 5) p.accent_preset = v;
-    if (ReadDword(key, L"RowDensity", v) && v <= 2) p.row_density = v;
 
-    // Minimize-to-tray and Windows 10 resource heat shading are always enabled by default
     p.minimize_to_tray = true;
     p.show_heat_tint = true;
 
@@ -73,7 +71,6 @@ void SaveUserPrefs(const UserPrefs& p) {
     WriteDword(key, L"DetailedColumns", p.detailed_process_columns ? 1u : 0u);
     WriteDword(key, L"LastTab", p.last_tab);
     WriteDword(key, L"AccentPreset", p.accent_preset);
-    WriteDword(key, L"RowDensity", p.row_density);
 
     RegCloseKey(key);
 }
