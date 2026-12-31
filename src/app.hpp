@@ -16,7 +16,10 @@
 #include "updater.hpp"
 #include "window.hpp"
 
+#include <atomic>
 #include <cstdint>
+#include <mutex>
+#include <thread>
 #include <memory>
 #include <string>
 #include <unordered_set>
@@ -114,7 +117,6 @@ private:
     };
 
     void SetTheme(ThemeMode mode, bool persist);
-    void ApplyUiTweaks();
     void RebuildFontsForDpi(uint32_t dpi);
     void SyncPollingScope();
     void HandleKeyboardShortcuts(const SystemSnapshot* snap);
@@ -126,6 +128,8 @@ private:
     void DrawPerformanceTab(const SystemSnapshot* snap);
     void DrawHardwareTab(const SystemSnapshot* snap);
     void DrawServicesTab();
+    void StartServiceActionAsync(int op, std::wstring service_name);
+    void PollCompletedServiceAction();
     void DrawStartupTab();
     void DrawSettingsTab();
     void DrawAffinityModal();
@@ -165,6 +169,12 @@ private:
     ServiceFilterMode service_filter_mode_ = ServiceFilterMode::All;
     std::string service_message_;
     bool service_ok_ = true;
+    std::atomic<bool> service_busy_{false};
+    std::mutex service_async_mutex_;
+    bool service_async_ready_ = false;
+    ActionResult service_async_result_{};
+    std::vector<ServiceEntry> service_async_items_;
+    std::thread service_worker_;
 
     bool startup_loaded_ = false;
     std::vector<StartupItem> startup_items_;

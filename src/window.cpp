@@ -29,8 +29,8 @@ void UpdateRoundedRegion(HWND hwnd) {
     const int h = rc.bottom - rc.top;
     if (w > 0 && h > 0) {
         HRGN rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, 16, 16);
-        if (rgn != nullptr) {
-            SetWindowRgn(hwnd, rgn, TRUE);
+        if (rgn != nullptr && SetWindowRgn(hwnd, rgn, TRUE) == 0) {
+            DeleteObject(rgn);
         }
     }
 }
@@ -38,11 +38,8 @@ void UpdateRoundedRegion(HWND hwnd) {
 bool ApplyDwmPreferences(HWND hwnd) {
     const BOOL dark_mode = TRUE;
     DwmSetWindowAttribute(hwnd, 20, &dark_mode, sizeof(dark_mode));
-    // Windows 11 DWMWA_WINDOW_CORNER_PREFERENCE (33) = DWMWCP_ROUND (2)
-    // Gives hardware-accelerated, anti-aliased rounded corners without jagged GDI masks.
-    const DWORD corner_pref = 2;
-    const HRESULT hr = DwmSetWindowAttribute(hwnd, 33, &corner_pref, sizeof(corner_pref));
-    return SUCCEEDED(hr);
+    const DWORD corner_pref = 2;  // DWMWCP_ROUND on Windows 11
+    return SUCCEEDED(DwmSetWindowAttribute(hwnd, 33, &corner_pref, sizeof(corner_pref)));
 }
 
 uint32_t QueryWindowDpi(HWND hwnd) {
@@ -126,28 +123,20 @@ bool AppWindow::Create(HINSTANCE instance, UINT activate_msg, bool start_minimiz
         ShowWindow(hwnd_, prefs.win_maximized ? SW_SHOWMAXIMIZED : SW_SHOWDEFAULT);
     }
     UpdateWindow(hwnd_);
+    SnapshotPlacement();
     return true;
 }
 
 void AppWindow::Destroy() {
     tray_.Destroy();
-    if (hwnd_ != nullptr) { DestroyWindow(hwnd_); hwnd_ = nullptr; }
+    if (hwnd_ != nullptr) {
+        SnapshotPlacement();
+        DestroyWindow(hwnd_);
+        hwnd_ = nullptr;
+    }
     if (instance_ != nullptr) { UnregisterClassW(kWindowClassName, instance_); instance_ = nullptr; }
     if (icon_big_ != nullptr) { DestroyIcon(icon_big_); icon_big_ = nullptr; }
     if (icon_small_ != nullptr) { DestroyIcon(icon_small_); icon_small_ = nullptr; }
-}
-
-void AppWindow::SetOpacityPercent(uint32_t pct) const {
-    if (hwnd_ == nullptr) return;
-    if (pct > 100) pct = 100;
-    if (pct < 80) pct = 80;
-    LONG_PTR ex = GetWindowLongPtrW(hwnd_, GWL_EXSTYLE);
-    if (pct >= 100) {
-        if ((ex & WS_EX_LAYERED) != 0) SetWindowLongPtrW(hwnd_, GWL_EXSTYLE, ex & ~WS_EX_LAYERED);
-    } else {
-        if ((ex & WS_EX_LAYERED) == 0) SetWindowLongPtrW(hwnd_, GWL_EXSTYLE, ex | WS_EX_LAYERED);
-        SetLayeredWindowAttributes(hwnd_, 0, static_cast<BYTE>((pct * 255u) / 100u), LWA_ALPHA);
-    }
 }
 
 void AppWindow::SetDarkMode(bool dark) const {
@@ -170,6 +159,7 @@ void AppWindow::UpdateTrayTelemetry(double cpu_percent, const wchar_t* tip) {
 
 void AppWindow::HideToTray() {
     if (hwnd_ == nullptr) return;
+    SnapshotPlacement();
     hidden_to_tray_ = true;
     ShowWindow(hwnd_, SW_HIDE);
 }
@@ -181,11 +171,27 @@ void AppWindow::RestoreFromTray() {
     SetForegroundWindow(hwnd_);
 }
 
-void AppWindow::CaptureGeometry(UserPrefs& out_prefs) const {
-    if (hwnd_ == nullptr) return;
+void AppWindow::SnapshotPlacement() {
+    if (hwnd_ == nullptr || !IsWindow(hwnd_)) return;
     WINDOWPLACEMENT wp{};
     wp.length = sizeof(wp);
     if (GetWindowPlacement(hwnd_, &wp)) {
+        last_placement_ = wp;
+        has_last_placement_ = true;
+    }
+}
+
+void AppWindow::CaptureGeometry(UserPrefs& out_prefs) const {
+    WINDOWPLACEMENT wp{};
+    wp.length = sizeof(wp);
+    bool valid = false;
+    if (hwnd_ != nullptr && IsWindow(hwnd_) && GetWindowPlacement(hwnd_, &wp)) {
+        valid = true;
+    } else if (has_last_placement_) {
+        wp = last_placement_;
+        valid = true;
+    }
+    if (valid) {
         out_prefs.has_window_rect = true;
         out_prefs.win_x = wp.rcNormalPosition.left;
         out_prefs.win_y = wp.rcNormalPosition.top;
@@ -256,7 +262,7 @@ LRESULT AppWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpar
         switch (LOWORD(wparam)) {
             case kTrayCmdRestore:   RestoreFromTray(); return 0;
             case kTrayCmdTogglePin: SetAlwaysOnTop(!always_on_top_); return 0;
-            case kTrayCmdExit:      DestroyWindow(hwnd); return 0;
+            case kTrayCmdExit:      PostMessageW(hwnd, WM_CLOSE, 0, 0); return 0;
             default: break;
         }
     }
@@ -326,13 +332,25 @@ LRESULT AppWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpar
                 pending_width_ = LOWORD(lparam);
                 pending_height_ = HIWORD(lparam);
                 if (!dwm_native_round_) UpdateRoundedRegion(hwnd);
+                SnapshotPlacement();
             }
             return 0;
+
+        case WM_CLOSE:
+            SnapshotPlacement();
+            break;
 
         case WM_SETFOCUS: focused_ = true; return 0;
         case WM_KILLFOCUS: focused_ = false; return 0;
         case WM_SYSCOMMAND: if ((wparam & 0xfff0) == SC_KEYMENU) return 0; break;
-        case WM_DESTROY: tray_.Destroy(); PostQuitMessage(0); return 0;
+        case WM_DESTROY:
+            SnapshotPlacement();
+            tray_.Destroy();
+            PostQuitMessage(0);
+            return 0;
+        case WM_NCDESTROY:
+            hwnd_ = nullptr;
+            break;
         default: break;
     }
 

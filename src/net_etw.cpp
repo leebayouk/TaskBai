@@ -23,7 +23,7 @@ constexpr ULONG kSystemLoggerMode = EVENT_TRACE_SYSTEM_LOGGER_MODE;
 constexpr GUID kTcpIpGuid = {0x9a280ac0, 0xc8e0, 0x11d1, {0x84, 0xe2, 0x00, 0xc0, 0x4f, 0xb9, 0x98, 0xa2}};
 constexpr GUID kUdpIpGuid = {0xbf3a50c5, 0xa9c9, 0x4988, {0xa0, 0x05, 0x2d, 0xf0, 0xb7, 0xc8, 0x0f, 0x80}};
 
-NetworkEtwTracker* g_active_tracker = nullptr;
+std::atomic<NetworkEtwTracker*> g_active_tracker{nullptr};
 
 bool IsEqualGuidBytes(const GUID& a, const GUID& b) {
     return std::memcmp(&a, &b, sizeof(GUID)) == 0;
@@ -55,8 +55,9 @@ NetworkEtwTracker::~NetworkEtwTracker() {
 }
 
 void __stdcall NetworkEtwTracker::StaticEventCallback(void* event_record_ptr) {
-    if (g_active_tracker != nullptr && event_record_ptr != nullptr) {
-        g_active_tracker->OnEventRecord(event_record_ptr);
+    NetworkEtwTracker* tracker = g_active_tracker.load(std::memory_order_acquire);
+    if (tracker != nullptr && event_record_ptr != nullptr) {
+        tracker->OnEventRecord(event_record_ptr);
     }
 }
 
@@ -114,10 +115,10 @@ bool NetworkEtwTracker::Start() {
     log.ProcessTraceMode = PROCESS_TRACE_MODE_REAL_TIME | PROCESS_TRACE_MODE_EVENT_RECORD;
     log.EventRecordCallback = reinterpret_cast<PEVENT_RECORD_CALLBACK>(&NetworkEtwTracker::StaticEventCallback);
 
-    g_active_tracker = this;
+    g_active_tracker.store(this, std::memory_order_release);
     TRACEHANDLE trace = OpenTraceW(&log);
     if (trace == INVALID_PROCESSTRACE_HANDLE) {
-        g_active_tracker = nullptr;
+        g_active_tracker.store(nullptr, std::memory_order_release);
         auto stop_buf = BuildTracePropertiesBuffer();
         ControlTraceW(sess, kSessionName, reinterpret_cast<PEVENT_TRACE_PROPERTIES>(stop_buf.data()), EVENT_TRACE_CONTROL_STOP);
         session_handle_ = 0;
@@ -156,7 +157,7 @@ void NetworkEtwTracker::Stop() {
     if (worker_.joinable()) {
         worker_.join();
     }
-    g_active_tracker = nullptr;
+    g_active_tracker.store(nullptr, std::memory_order_release);
 }
 
 std::unordered_map<uint32_t, uint64_t> NetworkEtwTracker::DrainBytes() {

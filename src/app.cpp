@@ -114,9 +114,9 @@ std::string FormatGpuSensorLine(const GpuLiveMetrics& gpu) {
     return out;
 }
 
-ImVec4 AccentImVec4(ThemeMode mode, uint32_t preset) {
+ImVec4 AccentImVec4(ThemeMode mode) {
     float rgba[4]{};
-    GetAccentRgba(mode, preset, rgba);
+    GetAccentRgba(mode, rgba);
     return ImVec4(rgba[0], rgba[1], rgba[2], rgba[3]);
 }
 
@@ -313,7 +313,6 @@ bool Application::InitializeImGui() {
 
     font_bold_ = LoadUiFonts(15.5f * (static_cast<float>(window_.CurrentDpi()) / 96.0f));
     SetTheme(theme_mode_, false);
-    ApplyUiTweaks();
 
     if (!ImGui_ImplWin32_Init(window_.Handle())) {
         ImGui::DestroyContext();
@@ -331,6 +330,9 @@ bool Application::InitializeImGui() {
 }
 
 void Application::ShutdownImGui() {
+    if (service_worker_.joinable()) {
+        service_worker_.join();
+    }
     window_.CaptureGeometry(prefs_);
     prefs_.last_tab = static_cast<uint32_t>(active_tab_);
     SaveUserPrefs(prefs_);
@@ -345,15 +347,9 @@ void Application::ShutdownImGui() {
 
 void Application::SetTheme(ThemeMode mode, bool persist) {
     theme_mode_ = mode;
-    ApplyImGuiTheme(mode, 0u, clear_color_);
+    ApplyImGuiTheme(mode, clear_color_);
     window_.SetDarkMode(IsDarkTheme(mode));
     if (persist) SaveThemeMode(mode);
-}
-
-void Application::ApplyUiTweaks() {
-    ImGui::GetIO().FontGlobalScale = 1.0f;
-    window_.SetOpacityPercent(100);
-    ApplyImGuiTheme(theme_mode_, 0u, clear_color_);
 }
 
 void Application::RebuildFontsForDpi(uint32_t dpi) {
@@ -483,7 +479,9 @@ int Application::Run() {
 
     while (running) {
         const bool minimized = window_.IsMinimized();
-        snapshot_engine_.SetWindowMinimized(minimized && !window_.IsHiddenToTray());
+        const bool hidden_tray = window_.IsHiddenToTray();
+        snapshot_engine_.SetWindowMinimized(minimized && !hidden_tray);
+        snapshot_engine_.SetTrayOnlyMode(hidden_tray);
 
         const auto latest = snapshot_engine_.LatestSnapshot();
         if (latest != nullptr && latest->sequence != last_tray_sequence_) {
@@ -539,8 +537,10 @@ int Application::Run() {
         }
 
         if (burst_frames > 0) {
+            const bool more_icons = icon_cache_.PumpUploads();
             RenderFrame();
             --burst_frames;
+            if (more_icons) burst_frames = std::max(burst_frames, 1);
 
             const auto snap = snapshot_engine_.LatestSnapshot();
             if (UpdateSmoothMeters(snap.get())) {
@@ -569,7 +569,6 @@ int Application::Run() {
 }
 
 void Application::RenderFrame() {
-    icon_cache_.PumpUploads();
     const std::shared_ptr<const SystemSnapshot> snap = snapshot_engine_.LatestSnapshot();
 
     ImGui_ImplDX11_NewFrame();
@@ -597,7 +596,7 @@ void Application::RenderFrame() {
         DrawTitleBar(snap.get());
         DrawNavBar(snap.get());
 
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 6.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16.0f, 14.0f));
         ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 0.0f);
         ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 0.0f);
         ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
@@ -741,7 +740,7 @@ void Application::DrawTitleBar(const SystemSnapshot* snap) {
 
     ImGui::SetCursorPos(ImVec2(start_x, btn_y));
     if (has_update) {
-        const ImVec4 cy = AccentImVec4(theme_mode_, 0u);
+        const ImVec4 cy = AccentImVec4(theme_mode_);
         ImGui::PushStyleColor(ImGuiCol_Button, cy);
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(cy.x * 0.90f, cy.y * 0.90f, cy.z * 0.90f, 1.0f));
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
@@ -753,7 +752,7 @@ void Application::DrawTitleBar(const SystemSnapshot* snap) {
         ImGui::PopStyleColor(3);
         ImGui::SameLine(0.0f, gap * 2.0f);
     } else if (is_updating) {
-        const ImVec4 cy = AccentImVec4(theme_mode_, 0u);
+        const ImVec4 cy = AccentImVec4(theme_mode_);
         char pct_lbl[32]{};
         if (upd.phase == UpdatePhase::Verifying) {
             std::snprintf(pct_lbl, sizeof(pct_lbl), "Verifying...");
@@ -807,7 +806,7 @@ void Application::DrawNavBar(const SystemSnapshot* snap) {
     ImGui::BeginChild("##NavBar", ImVec2(0.0f, kNavHeight), false, ImGuiWindowFlags_NoScrollbar);
 
     ImGui::SetCursorPos(ImVec2(16.0f, btn_y));
-    const ImVec4 nav_accent = AccentImVec4(theme_mode_, 0u);
+    const ImVec4 nav_accent = AccentImVec4(theme_mode_);
     auto draw_tab = [this, btn_h, nav_accent](const char* label, ActiveTab tab, float w) {
         const bool sel = (active_tab_ == tab);
         ImGui::PushStyleColor(ImGuiCol_Button, sel ? ImVec4(nav_accent.x, nav_accent.y, nav_accent.z, 0.14f) : ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
@@ -1141,9 +1140,9 @@ void Application::DrawProcessesTab(const SystemSnapshot* snap) {
         }
         if (active_sel == nullptr) has_selection_ = false;
     }
-    const float footer_reserve = (active_sel != nullptr) ? 36.0f : 0.0f;
-    constexpr float kUniformRowH = 26.0f;
-    ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(8.0f, 3.0f));
+    const float footer_reserve = (active_sel != nullptr) ? 40.0f : 0.0f;
+    constexpr float kUniformRowH = 28.0f;
+    ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(9.0f, 5.0f));
     if (ImGui::BeginTable("##ProcessTable", col_count, tf, ImVec2(0.0f, ImGui::GetContentRegionAvail().y - footer_reserve))) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch | ImGuiTableColumnFlags_DefaultSort, 0.0f, static_cast<ImGuiID>(ProcessSortColumn::Name));
@@ -1169,7 +1168,7 @@ void Application::DrawProcessesTab(const SystemSnapshot* snap) {
         }
 
         const double total_phys = snap->memory.total_phys_bytes > 0 ? static_cast<double>(snap->memory.total_phys_bytes) : 1.0;
-        const ImVec4 group_col = AccentImVec4(theme_mode_, 0u);
+        const ImVec4 group_col = AccentImVec4(theme_mode_);
 
         ImGuiListClipper clipper;
         clipper.Begin(static_cast<int>(display_rows_.size()), kUniformRowH);
@@ -1416,7 +1415,7 @@ void Application::DrawProcessesTab(const SystemSnapshot* snap) {
     ImGui::PopStyleVar();
 
     if (active_sel != nullptr) {
-        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 2.0f);
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 6.0f);
         ImGui::AlignTextToFramePadding();
         ImGui::Text("%s", active_sel->display_name.c_str());
         ImGui::SameLine(0.0f, 6.0f);
@@ -1464,7 +1463,7 @@ void Application::DrawPerformanceTab(const SystemSnapshot* snap) {
     }
 
     const bool light = (theme_mode_ == ThemeMode::Light);
-    const ImVec4 cpu_col = AccentImVec4(theme_mode_, 0u);
+    const ImVec4 cpu_col = AccentImVec4(theme_mode_);
     const ImVec4 ram_col = light ? ImVec4(0.36f, 0.24f, 0.72f, 1.0f) : ImVec4(0.62f, 0.50f, 0.98f, 1.0f);
     const ImVec4 gpu_col = light ? ImVec4(0.05f, 0.52f, 0.36f, 1.0f) : ImVec4(0.24f, 0.84f, 0.62f, 1.0f);
     const ImVec4 net_col = light ? ImVec4(0.78f, 0.44f, 0.04f, 1.0f) : ImVec4(0.96f, 0.68f, 0.24f, 1.0f);
@@ -1624,7 +1623,7 @@ void Application::DrawHardwareTab(const SystemSnapshot* snap) {
     }
 
     const bool light = (theme_mode_ == ThemeMode::Light);
-    const ImVec4 accent = AccentImVec4(theme_mode_, 0u);
+    const ImVec4 accent = AccentImVec4(theme_mode_);
     const ImVec4 pill_bg(accent.x, accent.y, accent.z, light ? 0.13f : 0.20f);
 
     if (font_bold_ != nullptr) ImGui::PushFont(font_bold_);
@@ -1684,19 +1683,16 @@ void Application::DrawHardwareTab(const SystemSnapshot* snap) {
             DrawKeyValueRow("Clock Speed", "Base " + std::to_string(cpu.max_clock_mhz) + " MHz   |   Current " + std::to_string(cur_mhz) + " MHz");
 
             const int32_t cpu_temp = (snap != nullptr) ? snap->cpu_temp_c : -1;
-            std::string temp_str;
             if (cpu_temp >= 0) {
-                temp_str = std::to_string(cpu_temp) + " C";
+                std::string temp_str = std::to_string(cpu_temp) + " C";
                 if (snap != nullptr && snap->cpu_tjmax_c > 0) {
                     temp_str += "  (TjMax " + std::to_string(snap->cpu_tjmax_c) + " C)";
                 }
                 if (snap != nullptr && !snap->cpu_temp_source.empty()) {
                     temp_str += "  [" + snap->cpu_temp_source + "]";
                 }
-            } else {
-                temp_str = "Unavailable (run Core Temp or LibreHardwareMonitor)";
+                DrawKeyValueRow("Temperature", temp_str);
             }
-            DrawKeyValueRow("Temperature", temp_str);
             DrawKeyValueRow("Cache", "L1 " + std::to_string(cpu.l1_cache_kb) + " KB   |   L2 " + std::to_string(cpu.l2_cache_kb) + " KB   |   L3 " + std::to_string(cpu.l3_cache_kb) + " KB");
             DrawKeyValueRow("Features", cpu.instruction_sets.empty() ? "Standard x64" : cpu.instruction_sets);
             ImGui::EndTable();
@@ -1742,9 +1738,9 @@ void Application::DrawHardwareTab(const SystemSnapshot* snap) {
             DrawKeyValueRow("PCI ID", pci);
             if (snap != nullptr && snap->gpu.available && snap->gpu.has_sensors) {
                 const std::string sens = FormatGpuSensorLine(snap->gpu);
-                DrawKeyValueRow("Live Sensors", sens.empty() ? "Unavailable" : sens);
-            } else {
-                DrawKeyValueRow("Live Sensors", "Unavailable on this adapter");
+                if (!sens.empty()) {
+                    DrawKeyValueRow("Live Sensors", sens);
+                }
             }
             ImGui::EndTable();
         }
@@ -1835,14 +1831,48 @@ void Application::DrawHardwareTab(const SystemSnapshot* snap) {
     ImGui::PopStyleVar();
 }
 
+void Application::StartServiceActionAsync(int op, std::wstring service_name) {
+    if (service_busy_.exchange(true)) return;
+    if (service_worker_.joinable()) service_worker_.join();
+
+    service_ok_ = true;
+    service_message_ = (op == 0) ? "Starting service..." : (op == 1 ? "Stopping service..." : "Restarting service...");
+
+    service_worker_ = std::thread([this, op, name = std::move(service_name)]() {
+        ActionResult res{};
+        if (op == 0) res = StartTargetService(name);
+        else if (op == 1) res = StopTargetService(name);
+        else res = RestartTargetService(name);
+        auto refreshed = EnumerateServices();
+        {
+            std::lock_guard<std::mutex> lock(service_async_mutex_);
+            service_async_result_ = std::move(res);
+            service_async_items_ = std::move(refreshed);
+            service_async_ready_ = true;
+        }
+        service_busy_.store(false);
+        if (wake_event_ != nullptr) SetEvent(static_cast<HANDLE>(wake_event_));
+    });
+}
+
+void Application::PollCompletedServiceAction() {
+    std::lock_guard<std::mutex> lock(service_async_mutex_);
+    if (!service_async_ready_) return;
+    service_ok_ = service_async_result_.ok;
+    service_message_ = std::move(service_async_result_.message);
+    service_items_ = std::move(service_async_items_);
+    service_async_ready_ = false;
+}
+
 void Application::DrawServicesTab() {
+    PollCompletedServiceAction();
     if (!services_loaded_) {
         service_items_ = EnumerateServices();
         services_loaded_ = true;
     }
 
     const bool light = (theme_mode_ == ThemeMode::Light);
-    const ImVec4 accent = AccentImVec4(theme_mode_, 0u);
+    const ImVec4 accent = AccentImVec4(theme_mode_);
 
     uint32_t running_cnt = 0, stopped_cnt = 0;
     for (const auto& s : service_items_) {
@@ -1924,7 +1954,7 @@ void Application::DrawServicesTab() {
             if (font_bold_ != nullptr) ImGui::PopFont();
 
             ImGui::TableNextColumn();
-            ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 2.0f);
+            ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 6.0f);
             if (running) {
                 DrawStatusPill("Running",
                     light ? ImVec4(0.06f, 0.52f, 0.26f, 0.14f) : ImVec4(0.14f, 0.52f, 0.30f, 0.30f),
@@ -1951,27 +1981,23 @@ void Application::DrawServicesTab() {
 
             ImGui::TableNextColumn();
             ImGui::PushID(static_cast<int>(i));
+            ImGui::BeginDisabled(service_busy_.load());
             if (running) {
                 if (ImGui::Button("Stop", ImVec2(62.0f, 23.0f))) {
-                    const auto res = StopTargetService(s.raw_name);
-                    service_ok_ = res.ok; service_message_ = res.message;
-                    service_items_ = EnumerateServices();
+                    StartServiceActionAsync(1, s.raw_name);
                 }
                 ImGui::SameLine(0.0f, 5.0f);
                 if (ImGui::Button("Restart", ImVec2(72.0f, 23.0f))) {
-                    const auto res = RestartTargetService(s.raw_name);
-                    service_ok_ = res.ok; service_message_ = res.message;
-                    service_items_ = EnumerateServices();
+                    StartServiceActionAsync(2, s.raw_name);
                 }
             } else {
                 ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(accent.x, accent.y, accent.z, light ? 0.18f : 0.28f));
                 if (ImGui::Button("Start", ImVec2(62.0f, 23.0f))) {
-                    const auto res = StartTargetService(s.raw_name);
-                    service_ok_ = res.ok; service_message_ = res.message;
-                    service_items_ = EnumerateServices();
+                    StartServiceActionAsync(0, s.raw_name);
                 }
                 ImGui::PopStyleColor();
             }
+            ImGui::EndDisabled();
             ImGui::PopID();
 
             ImGui::TableNextColumn();
@@ -1990,7 +2016,7 @@ void Application::DrawStartupTab() {
     }
 
     const bool light = (theme_mode_ == ThemeMode::Light);
-    const ImVec4 accent = AccentImVec4(theme_mode_, 0u);
+    const ImVec4 accent = AccentImVec4(theme_mode_);
 
     uint32_t enabled_cnt = 0, disabled_cnt = 0;
     for (const auto& item : startup_items_) {
@@ -2071,7 +2097,7 @@ void Application::DrawStartupTab() {
             if (font_bold_ != nullptr) ImGui::PopFont();
 
             ImGui::TableNextColumn();
-            ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 2.0f);
+            ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 6.0f);
             if (item.enabled) {
                 DrawStatusPill("Enabled",
                     light ? ImVec4(0.06f, 0.52f, 0.26f, 0.14f) : ImVec4(0.14f, 0.52f, 0.30f, 0.30f),
@@ -2097,7 +2123,7 @@ void Application::DrawStartupTab() {
             ImGui::PopID();
 
             ImGui::TableNextColumn();
-            ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 2.0f);
+            ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 6.0f);
             DrawStatusPill(StartupSourceLabel(item.source),
                 ImVec4(accent.x, accent.y, accent.z, light ? 0.11f : 0.18f),
                 light ? ImVec4(0.22f, 0.28f, 0.36f, 1.00f) : ImVec4(0.72f, 0.80f, 0.88f, 1.00f));
@@ -2174,139 +2200,243 @@ void Application::DrawRunTaskModal() {
 }
 
 void Application::DrawSettingsTab() {
-    const ImVec4 accent = AccentImVec4(theme_mode_, 0u);
+    const bool light = (theme_mode_ == ThemeMode::Light);
+    const ImVec4 accent = AccentImVec4(theme_mode_);
+    const ImVec4 pill_bg(accent.x, accent.y, accent.z, light ? 0.13f : 0.20f);
 
-    // Appearance Card
-    ImGui::BeginChild("##SetAppearance", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding);
-    ImGui::TextColored(accent, "Appearance");
-    ImGui::Separator();
-
+    if (font_bold_ != nullptr) ImGui::PushFont(font_bold_);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Theme:");
-    ImGui::SameLine(110.0f);
-    if (ImGui::RadioButton("Windows 10 Light", theme_mode_ == ThemeMode::Light)) SetTheme(ThemeMode::Light, true);
-    ImGui::SameLine(0.0f, 18.0f);
-    if (ImGui::RadioButton("Slate Dark", theme_mode_ == ThemeMode::Slate)) SetTheme(ThemeMode::Slate, true);
-    ImGui::SameLine(0.0f, 18.0f);
-    if (ImGui::RadioButton("OLED Dark", theme_mode_ == ThemeMode::OledDark)) SetTheme(ThemeMode::OledDark, true);
+    ImGui::TextUnformatted("Settings");
+    if (font_bold_ != nullptr) ImGui::PopFont();
+    ImGui::SameLine(0.0f, 12.0f);
+    ImGui::TextDisabled("Appearance, updates, and Windows integration");
+    ImGui::Spacing();
 
+    constexpr ImGuiChildFlags card_flags =
+        ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding;
+
+    auto draw_section_hdr = [&](const char* title, const char* badge, const ImVec4* badge_bg = nullptr, const ImVec4* badge_fg = nullptr) {
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        ImGui::GetWindowDrawList()->AddRectFilled(
+            ImVec2(p.x, p.y + 2.0f),
+            ImVec2(p.x + 3.0f, p.y + ImGui::GetTextLineHeight() - 1.0f),
+            ImGui::GetColorU32(accent), 2.0f
+        );
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 10.0f);
+        if (font_bold_ != nullptr) ImGui::PushFont(font_bold_);
+        ImGui::TextUnformatted(title);
+        if (font_bold_ != nullptr) ImGui::PopFont();
+        if (badge != nullptr && badge[0] != '\0') {
+            ImGui::SameLine();
+            const float bw = ImGui::CalcTextSize(badge).x + 14.0f;
+            ImGui::SetCursorPosX(ImGui::GetWindowContentRegionMax().x - bw);
+            DrawStatusPill(badge, badge_bg ? *badge_bg : pill_bg, badge_fg ? *badge_fg : accent);
+        }
+        ImGui::Separator();
+    };
+
+    // 1. Visual Theme Picker Card
+    ImGui::BeginChild("##SetAppearance", ImVec2(0.0f, 0.0f), card_flags);
+    {
+        draw_section_hdr("Appearance", ThemeModeName(theme_mode_));
+        ImGui::Spacing();
+
+        const float total_w = ImGui::GetContentRegionAvail().x;
+        const float card_gap = 12.0f;
+        const float card_w = (total_w - card_gap * 2.0f) / 3.0f;
+        const float card_h = 84.0f;
+
+        auto draw_theme_card = [&](const char* id, const char* title, const char* subtitle, ThemeMode mode,
+                                   const ImVec4& prev_bg, const ImVec4& prev_bar, const ImVec4& prev_row) {
+            const bool selected = (theme_mode_ == mode);
+            const ImVec2 p0 = ImGui::GetCursorScreenPos();
+            const ImVec2 p1(p0.x + card_w, p0.y + card_h);
+            const bool clicked = ImGui::InvisibleButton(id, ImVec2(card_w, card_h));
+            const bool hovered = ImGui::IsItemHovered();
+
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            const ImVec4 bg = selected
+                ? ImVec4(accent.x, accent.y, accent.z, light ? 0.10f : 0.15f)
+                : (hovered ? ImGui::GetStyleColorVec4(ImGuiCol_FrameBgHovered) : ImGui::GetStyleColorVec4(ImGuiCol_FrameBg));
+            const ImU32 bdr = selected
+                ? ImGui::GetColorU32(accent)
+                : ImGui::GetColorU32(ImGuiCol_Border);
+
+            dl->AddRectFilled(p0, p1, ImGui::GetColorU32(bg), 8.0f);
+            dl->AddRect(p0, p1, bdr, 8.0f, 0, selected ? 1.8f : 1.0f);
+
+            // Mini window swatch on left
+            const ImVec2 s0(p0.x + 12.0f, p0.y + 14.0f);
+            const ImVec2 s1(s0.x + 68.0f, s0.y + 56.0f);
+            dl->AddRectFilled(s0, s1, ImGui::GetColorU32(prev_bg), 5.0f);
+            dl->AddRectFilled(s0, ImVec2(s1.x, s0.y + 14.0f), ImGui::GetColorU32(prev_bar), 5.0f, ImDrawFlags_RoundCornersTop);
+            dl->AddRectFilled(ImVec2(s0.x + 6.0f, s0.y + 20.0f), ImVec2(s1.x - 6.0f, s0.y + 30.0f), ImGui::GetColorU32(prev_row), 2.0f);
+            dl->AddRectFilled(ImVec2(s0.x + 6.0f, s0.y + 35.0f), ImVec2(s1.x - 16.0f, s0.y + 45.0f), ImGui::GetColorU32(prev_row), 2.0f);
+            dl->AddRect(s0, s1, ImGui::GetColorU32(ImGuiCol_Border), 5.0f, 0, 1.0f);
+
+            // Title & subtitle
+            const float tx = s1.x + 14.0f;
+            if (font_bold_ != nullptr) ImGui::PushFont(font_bold_);
+            dl->AddText(ImVec2(tx, p0.y + 20.0f), ImGui::GetColorU32(ImGuiCol_Text), title);
+            if (font_bold_ != nullptr) ImGui::PopFont();
+            dl->AddText(ImVec2(tx, p0.y + 42.0f), ImGui::GetColorU32(ImGuiCol_TextDisabled), subtitle);
+
+            if (selected) {
+                dl->AddCircleFilled(ImVec2(p1.x - 14.0f, p0.y + 14.0f), 4.5f, ImGui::GetColorU32(accent));
+            }
+            if (clicked) SetTheme(mode, true);
+        };
+
+        draw_theme_card("##ThLight", "Windows 10 Light", "Clean classic white", ThemeMode::Light,
+                        ImVec4(1.00f, 1.00f, 1.00f, 1.0f), ImVec4(0.92f, 0.93f, 0.95f, 1.0f), ImVec4(1.00f, 0.96f, 0.82f, 1.0f));
+        ImGui::SameLine(0.0f, card_gap);
+        draw_theme_card("##ThSlate", "Slate Dark", "Soft blue-gray dark", ThemeMode::Slate,
+                        ImVec4(0.08f, 0.09f, 0.12f, 1.0f), ImVec4(0.05f, 0.06f, 0.08f, 1.0f), ImVec4(0.16f, 0.22f, 0.28f, 1.0f));
+        ImGui::SameLine(0.0f, card_gap);
+        draw_theme_card("##ThOled", "OLED Dark", "True pitch black", ThemeMode::OledDark,
+                        ImVec4(0.00f, 0.00f, 0.00f, 1.0f), ImVec4(0.03f, 0.04f, 0.05f, 1.0f), ImVec4(0.10f, 0.22f, 0.26f, 1.0f));
+    }
     ImGui::EndChild();
 
     ImGui::Spacing();
+    const float half_w = (ImGui::GetContentRegionAvail().x - 12.0f) * 0.5f;
 
-    // Auto-Updater Card
+    // 2. Updates + Default Task Manager side by side
     const UpdateSnapshot upd = updater_.Snapshot();
-    ImGui::BeginChild("##SetUpdates", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding);
-    ImGui::TextColored(accent, "Updates (GitHub Releases)");
-    ImGui::Separator();
-    if (ImGui::BeginTable("##UpdKv", 2, ImGuiTableFlags_SizingStretchProp)) {
-        ImGui::TableSetupColumn("Key", ImGuiTableColumnFlags_WidthFixed, 148.0f);
-        ImGui::TableSetupColumn("Val", ImGuiTableColumnFlags_WidthStretch);
-        DrawKeyValueRow("Current Version", std::string("v") + kVersionString);
-        ImGui::TableNextRow();
-        ImGui::TableNextColumn(); ImGui::TextDisabled("Status");
-        ImGui::TableNextColumn();
+    ImGui::BeginChild("##SetUpdates", ImVec2(half_w, 0.0f), card_flags);
+    {
+        char ver_badge[32]{};
+        std::snprintf(ver_badge, sizeof(ver_badge), "v%s", kVersionString);
+        draw_section_hdr("Updates", ver_badge);
+        ImGui::Spacing();
+
         ImVec4 st_col = ImGui::GetStyleColorVec4(ImGuiCol_Text);
         if (upd.phase == UpdatePhase::UpdateAvailable || upd.phase == UpdatePhase::UpToDate) {
-            st_col = theme_mode_ == ThemeMode::Light ? ImVec4(0.04f, 0.44f, 0.22f, 1.0f) : ImVec4(0.38f, 0.84f, 0.58f, 1.0f);
+            st_col = light ? ImVec4(0.04f, 0.44f, 0.22f, 1.0f) : ImVec4(0.36f, 0.88f, 0.56f, 1.0f);
         } else if (upd.phase == UpdatePhase::Error) {
             st_col = ImVec4(0.84f, 0.20f, 0.18f, 1.0f);
         }
         ImGui::TextColored(st_col, "%s", upd.status_text.c_str());
-        if (upd.phase == UpdatePhase::UpdateAvailable && !upd.release.notes_summary.empty()) {
-            DrawKeyValueRow("Release Notes", upd.release.notes_summary);
+
+        if (upd.phase == UpdatePhase::Downloading || upd.phase == UpdatePhase::Verifying || upd.phase == UpdatePhase::ReadyToRestart) {
+            ImGui::Spacing();
+            ImGui::PushStyleColor(ImGuiCol_PlotHistogram, accent);
+            ImGui::ProgressBar(std::clamp(upd.progress, 0.0f, 1.0f), ImVec2(-1.0f, 12.0f), "");
+            ImGui::PopStyleColor();
         }
-        ImGui::EndTable();
+        if (upd.phase == UpdatePhase::UpdateAvailable && !upd.release.notes_summary.empty()) {
+            ImGui::Spacing();
+            ImGui::TextDisabled("%s", upd.release.notes_summary.c_str());
+        }
+
+        ImGui::Spacing();
+        const bool busy = (upd.phase == UpdatePhase::Checking || upd.phase == UpdatePhase::Downloading || upd.phase == UpdatePhase::Verifying);
+        ImGui::BeginDisabled(busy);
+        if (ImGui::Button("Check for Updates", ImVec2(150.0f, 28.0f))) updater_.CheckForUpdatesAsync();
+        if (upd.phase == UpdatePhase::UpdateAvailable) {
+            ImGui::SameLine(0.0f, 8.0f);
+            ImGui::PushStyleColor(ImGuiCol_Button, accent);
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+            if (ImGui::Button("Install Update", ImVec2(130.0f, 28.0f))) updater_.DownloadAndInstallAsync(window_.Handle());
+            ImGui::PopStyleColor(2);
+        }
+        ImGui::EndDisabled();
     }
+    ImGui::EndChild();
+
+    ImGui::SameLine(0.0f, 12.0f);
+
+    // Default Task Manager (IFEO) Card
+    ImGui::BeginChild("##SetIfeo", ImVec2(0.0f, 0.0f), card_flags);
+    {
+        const char* badge_txt = "Stock TaskMgr";
+        ImVec4 b_bg = light ? ImVec4(0.45f, 0.48f, 0.54f, 0.14f) : ImVec4(0.30f, 0.34f, 0.40f, 0.28f);
+        ImVec4 b_fg = light ? ImVec4(0.32f, 0.35f, 0.40f, 1.00f) : ImVec4(0.68f, 0.72f, 0.78f, 1.00f);
+        if (ifeo_status_.state == IfeoRegistrationState::RegisteredToSelf) {
+            badge_txt = "TaskBai Active";
+            b_bg = light ? ImVec4(0.06f, 0.52f, 0.26f, 0.14f) : ImVec4(0.14f, 0.52f, 0.30f, 0.30f);
+            b_fg = light ? ImVec4(0.04f, 0.44f, 0.20f, 1.00f) : ImVec4(0.36f, 0.88f, 0.56f, 1.00f);
+        } else if (ifeo_status_.state == IfeoRegistrationState::RegisteredToOther) {
+            badge_txt = "Other Tool";
+            b_bg = light ? ImVec4(0.78f, 0.50f, 0.04f, 0.16f) : ImVec4(0.62f, 0.42f, 0.10f, 0.30f);
+            b_fg = light ? ImVec4(0.60f, 0.36f, 0.02f, 1.00f) : ImVec4(0.96f, 0.78f, 0.32f, 1.00f);
+        }
+
+        draw_section_hdr("Default Task Manager", badge_txt, &b_bg, &b_fg);
+        ImGui::Spacing();
+        ImGui::TextDisabled("Executable:");
+        ImGui::TextWrapped("%s", ifeo_status_.current_exe_path.c_str());
+
+        if (ifeo_status_.volatile_location_warning) {
+            ImGui::Spacing();
+            ImGui::TextColored(ImVec4(0.78f, 0.44f, 0.04f, 1.0f),
+                "Tip: Move TaskBai.exe out of Downloads/Desktop before setting as default.");
+        }
+        if (!priv_status_.is_elevated) {
+            ImGui::Spacing();
+            ImGui::TextColored(ImVec4(0.84f, 0.22f, 0.18f, 1.0f),
+                "Run as Administrator to change the default Task Manager.");
+        }
+
+        ImGui::Spacing();
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(accent.x, accent.y, accent.z, light ? 0.18f : 0.28f));
+        if (ImGui::Button("Set as Default", ImVec2(126.0f, 28.0f))) {
+            const auto r = RegisterTaskBaiAsDefault();
+            settings_ok_ = r.ok; settings_message_ = r.message; ifeo_status_ = QueryIfeoStatus();
+        }
+        ImGui::PopStyleColor();
+        ImGui::SameLine(0.0f, 6.0f);
+        if (ImGui::Button("Restore Stock", ImVec2(118.0f, 28.0f))) {
+            const auto r = RestoreWindowsTaskManager();
+            settings_ok_ = r.ok; settings_message_ = r.message; ifeo_status_ = QueryIfeoStatus();
+        }
+        ImGui::SameLine(0.0f, 6.0f);
+        if (ImGui::Button("Refresh", ImVec2(76.0f, 28.0f))) ifeo_status_ = QueryIfeoStatus();
+
+        if (!settings_message_.empty()) {
+            ImGui::Spacing();
+            ImGui::TextColored(
+                settings_ok_
+                    ? (light ? ImVec4(0.04f, 0.44f, 0.22f, 1.0f) : ImVec4(0.36f, 0.88f, 0.56f, 1.0f))
+                    : ImVec4(0.84f, 0.20f, 0.18f, 1.0f),
+                "%s", settings_message_.c_str()
+            );
+        }
+    }
+    ImGui::EndChild();
 
     ImGui::Spacing();
-    const bool busy = (upd.phase == UpdatePhase::Checking || upd.phase == UpdatePhase::Downloading || upd.phase == UpdatePhase::Verifying);
-    ImGui::BeginDisabled(busy);
-    if (ImGui::Button("Check for Updates", ImVec2(160.0f, 28.0f))) updater_.CheckForUpdatesAsync();
-    if (upd.phase == UpdatePhase::UpdateAvailable) {
+
+    // 3. System & Engine Diagnostics Card (clean pill badges)
+    ImGui::BeginChild("##SetRuntime", ImVec2(0.0f, 0.0f), card_flags);
+    {
+        draw_section_hdr("Engine & Diagnostics", "Zero-Driver");
+        ImGui::Spacing();
+
+        const ImVec4 ok_bg = light ? ImVec4(0.06f, 0.52f, 0.26f, 0.13f) : ImVec4(0.14f, 0.52f, 0.30f, 0.26f);
+        const ImVec4 ok_fg = light ? ImVec4(0.04f, 0.44f, 0.20f, 1.00f) : ImVec4(0.36f, 0.88f, 0.56f, 1.00f);
+        const ImVec4 muted_bg = light ? ImVec4(0.45f, 0.48f, 0.54f, 0.13f) : ImVec4(0.28f, 0.32f, 0.38f, 0.26f);
+        const ImVec4 muted_fg = light ? ImVec4(0.30f, 0.34f, 0.40f, 1.00f) : ImVec4(0.66f, 0.70f, 0.76f, 1.00f);
+
+        char vpill[32]{};
+        std::snprintf(vpill, sizeof(vpill), "TaskBai v%s", kVersionString);
+        DrawStatusPill(vpill, pill_bg, accent);
         ImGui::SameLine(0.0f, 8.0f);
-        ImGui::PushStyleColor(ImGuiCol_Button, theme_mode_ == ThemeMode::Light ? ImVec4(0.06f, 0.40f, 0.74f, 1.0f) : ImVec4(0.14f, 0.44f, 0.34f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
-        if (ImGui::Button("Download & Install Update", ImVec2(210.0f, 28.0f))) updater_.DownloadAndInstallAsync(window_.Handle());
-        ImGui::PopStyleColor(2);
+        DrawStatusPill(priv_status_.is_elevated ? "Elevated (Admin)" : "Standard User",
+                       priv_status_.is_elevated ? ok_bg : muted_bg,
+                       priv_status_.is_elevated ? ok_fg : muted_fg);
+        ImGui::SameLine(0.0f, 8.0f);
+        DrawStatusPill(priv_status_.has_debug_privilege ? "SeDebugPrivilege: On" : "SeDebugPrivilege: Off",
+                       priv_status_.has_debug_privilege ? ok_bg : muted_bg,
+                       priv_status_.has_debug_privilege ? ok_fg : muted_fg);
+        ImGui::SameLine(0.0f, 8.0f);
+        DrawStatusPill(dx11_.IsFlipModel() ? "DXGI Flip-Model" : "DXGI Legacy",
+                       dx11_.IsFlipModel() ? ok_bg : muted_bg,
+                       dx11_.IsFlipModel() ? ok_fg : muted_fg);
+        ImGui::SameLine(0.0f, 8.0f);
+        DrawStatusPill(launch_opts_.launched_via_ifeo ? "IFEO Launch" : "Direct Launch",
+                       pill_bg, accent);
     }
-    ImGui::EndDisabled();
-    ImGui::EndChild();
-
-    ImGui::Spacing();
-
-    // IFEO Card
-    ImGui::BeginChild("##SetIfeo", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding);
-    ImGui::TextColored(accent, "Default Task Manager Replacement");
-    ImGui::Separator();
-
-    const char* state_label = "Stock Windows Task Manager";
-    ImVec4 state_col = ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled);
-    if (ifeo_status_.state == IfeoRegistrationState::RegisteredToSelf) {
-        state_label = "TaskBai is active as default Task Manager";
-        state_col = theme_mode_ == ThemeMode::Light ? ImVec4(0.04f, 0.44f, 0.22f, 1.0f) : ImVec4(0.38f, 0.84f, 0.58f, 1.0f);
-    } else if (ifeo_status_.state == IfeoRegistrationState::RegisteredToOther) {
-        state_label = "Another tool is currently registered";
-        state_col = ImVec4(0.84f, 0.52f, 0.08f, 1.0f);
-    }
-
-    if (ImGui::BeginTable("##IfeoKv", 2, ImGuiTableFlags_SizingStretchProp)) {
-        ImGui::TableSetupColumn("Key", ImGuiTableColumnFlags_WidthFixed, 148.0f);
-        ImGui::TableSetupColumn("Val", ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableNextRow();
-        ImGui::TableNextColumn(); ImGui::TextDisabled("Status");
-        ImGui::TableNextColumn(); ImGui::TextColored(state_col, "%s", state_label);
-        DrawKeyValueRow("Executable", ifeo_status_.current_exe_path);
-        if (!ifeo_status_.registered_debugger.empty()) DrawKeyValueRow("Registered Debugger", ifeo_status_.registered_debugger);
-        ImGui::EndTable();
-    }
-
-    if (ifeo_status_.volatile_location_warning) {
-        ImGui::Spacing();
-        ImGui::TextColored(ImVec4(0.76f, 0.42f, 0.04f, 1.0f),
-            "Warning: TaskBai.exe is running from Downloads, Desktop, or Temp. Move it to a permanent folder before registering.");
-    }
-    if (!priv_status_.is_elevated) {
-        ImGui::Spacing();
-        ImGui::TextColored(ImVec4(0.82f, 0.22f, 0.18f, 1.0f),
-            "Administrator privileges are required to modify the HKLM IFEO registry key.");
-    }
-
-    ImGui::Spacing();
-    if (ImGui::Button("Set as Default Task Manager", ImVec2(220.0f, 28.0f))) {
-        const auto r = RegisterTaskBaiAsDefault();
-        settings_ok_ = r.ok; settings_message_ = r.message; ifeo_status_ = QueryIfeoStatus();
-    }
-    ImGui::SameLine(0.0f, 8.0f);
-    if (ImGui::Button("Restore Stock Task Manager", ImVec2(210.0f, 28.0f))) {
-        const auto r = RestoreWindowsTaskManager();
-        settings_ok_ = r.ok; settings_message_ = r.message; ifeo_status_ = QueryIfeoStatus();
-    }
-    ImGui::SameLine(0.0f, 8.0f);
-    if (ImGui::Button("Refresh", ImVec2(90.0f, 28.0f))) ifeo_status_ = QueryIfeoStatus();
-
-    if (!settings_message_.empty()) {
-        ImGui::Spacing();
-        ImGui::TextColored(
-            settings_ok_
-                ? (theme_mode_ == ThemeMode::Light ? ImVec4(0.04f, 0.44f, 0.22f, 1.0f) : ImVec4(0.38f, 0.84f, 0.58f, 1.0f))
-                : ImVec4(0.84f, 0.20f, 0.18f, 1.0f),
-            "%s", settings_message_.c_str()
-        );
-    }
-    ImGui::EndChild();
-
-    ImGui::Spacing();
-
-    ImGui::BeginChild("##SetRuntime", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding);
-    ImGui::TextColored(accent, "Runtime");
-    ImGui::Separator();
-    ImGui::TextDisabled("Version v%s   |   Elevated: %s   |   SeDebug: %s   |   Flip-Model: %s   |   IFEO: %s",
-                        kVersionString,
-                        priv_status_.is_elevated ? "Yes" : "No",
-                        priv_status_.has_debug_privilege ? "Enabled" : "No",
-                        dx11_.IsFlipModel() ? "Active" : "Legacy",
-                        launch_opts_.launched_via_ifeo ? "Yes" : "No");
     ImGui::EndChild();
 }
 

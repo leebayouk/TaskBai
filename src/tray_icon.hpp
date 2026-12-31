@@ -32,6 +32,7 @@ private:
     HICON fallback_icon_ = nullptr;
     HICON dynamic_icon_ = nullptr;
     int last_fill_rows_ = -1;
+    int last_color_band_ = -1;
     std::wstring last_tip_;
     bool created_ = false;
 };

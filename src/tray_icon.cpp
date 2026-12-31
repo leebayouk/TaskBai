@@ -32,7 +32,8 @@ HICON TrayIcon::CreateCpuMeterIcon(int fill_rows, double cpu_percent) {
 
     void* bits = nullptr;
     HBITMAP color_bmp = CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &bits, nullptr, 0);
-    HBITMAP mask_bmp = CreateBitmap(kSize, kSize, 1, 1, nullptr);
+    uint8_t mask_bits[kSize * 2]{};
+    HBITMAP mask_bmp = CreateBitmap(kSize, kSize, 1, 1, mask_bits);
     if (color_bmp == nullptr || bits == nullptr || mask_bmp == nullptr) {
         if (color_bmp) DeleteObject(color_bmp);
         if (mask_bmp) DeleteObject(mask_bmp);
@@ -82,6 +83,7 @@ bool TrayIcon::Create(HWND hwnd, HICON fallback_icon, const wchar_t* initial_tip
     fallback_icon_ = fallback_icon;
     last_tip_ = initial_tip != nullptr ? initial_tip : L"TaskBai";
     last_fill_rows_ = -1;
+    last_color_band_ = -1;
 
     NOTIFYICONDATAW nid{};
     nid.cbSize = sizeof(nid);
@@ -110,6 +112,7 @@ void TrayIcon::Destroy() {
         dynamic_icon_ = nullptr;
     }
     last_fill_rows_ = -1;
+    last_color_band_ = -1;
 }
 
 void TrayIcon::RecreateAfterExplorerRestart() {
@@ -122,7 +125,8 @@ void TrayIcon::UpdateLiveTelemetry(double cpu_percent, const wchar_t* tip) {
     if (!created_ || hwnd_ == nullptr) return;
 
     const int fill_rows = std::clamp(static_cast<int>(std::lround((cpu_percent / 100.0) * 12.0)), 0, 12);
-    const bool icon_changed = (fill_rows != last_fill_rows_);
+    const int color_band = (cpu_percent >= 85.0) ? 2 : (cpu_percent >= 60.0 ? 1 : 0);
+    const bool icon_changed = (fill_rows != last_fill_rows_ || color_band != last_color_band_);
     const bool tip_changed = (tip != nullptr && last_tip_ != tip);
     if (!icon_changed && !tip_changed) return;
 
@@ -137,6 +141,7 @@ void TrayIcon::UpdateLiveTelemetry(double cpu_percent, const wchar_t* tip) {
             if (dynamic_icon_ != nullptr) DestroyIcon(dynamic_icon_);
             dynamic_icon_ = next_icon;
             last_fill_rows_ = fill_rows;
+            last_color_band_ = color_band;
             nid.uFlags |= NIF_ICON;
             nid.hIcon = dynamic_icon_;
         }

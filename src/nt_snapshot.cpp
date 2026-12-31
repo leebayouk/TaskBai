@@ -181,13 +181,12 @@ void SnapshotEngine::Stop() {
     wake_cv_.notify_all();
     if (worker_.joinable()) worker_.join();
     net_etw_.Stop();
-    cpu_temp_monitor_.reset();
-    gpu_monitor_.reset();
 }
 
 void SnapshotEngine::SetIntervalMs(uint32_t interval_ms) { interval_ms_.store(std::clamp(interval_ms, 250u, 10000u)); wake_cv_.notify_all(); }
 void SnapshotEngine::SetPaused(bool paused) { paused_.store(paused); if (!paused) RequestImmediateRefresh(); }
 void SnapshotEngine::SetWindowMinimized(bool minimized) { const bool prev = minimized_.exchange(minimized); if (prev && !minimized) RequestImmediateRefresh(); }
+void SnapshotEngine::SetTrayOnlyMode(bool tray_only) { const bool prev = tray_only_.exchange(tray_only); if (prev && !tray_only) RequestImmediateRefresh(); }
 void SnapshotEngine::SetGpuPollingScope(bool poll_gpu, bool poll_sensors) {
     const bool wg = poll_gpu_.exchange(poll_gpu), ws = poll_sensors_.exchange(poll_sensors);
     if ((!wg && poll_gpu) || (!ws && poll_sensors)) RequestImmediateRefresh();
@@ -204,7 +203,7 @@ std::string SnapshotEngine::ResolveFileDescription(uint32_t pid, int64_t create_
     if (budget <= 0) return {};
     --budget;
 
-    if (desc_cache_.size() > 1024) desc_cache_.clear();
+
 
     std::string desc;
     HANDLE proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
@@ -223,7 +222,8 @@ std::string SnapshotEngine::ResolveFileDescription(uint32_t pid, int64_t create_
 }
 
 void SnapshotEngine::WorkerLoop() {
-    CollectOnce();
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    CollectOnce(tray_only_.load());
     while (running_.load()) {
         std::unique_lock<std::mutex> lock(wake_mutex_);
         wake_cv_.wait_for(lock, std::chrono::milliseconds(interval_ms_.load()), [this]() {
@@ -232,11 +232,16 @@ void SnapshotEngine::WorkerLoop() {
         refresh_requested_ = false;
         lock.unlock();
         if (!running_.load()) break;
-        if (!paused_.load() && !minimized_.load()) CollectOnce();
+        if (!paused_.load() && !minimized_.load()) {
+            CollectOnce(tray_only_.load());
+        }
     }
+    // Destroy COM/WMI and PDH monitors on the same worker thread that created them
+    cpu_temp_monitor_.reset();
+    gpu_monitor_.reset();
 }
 
-void SnapshotEngine::CollectOnce() {
+void SnapshotEngine::CollectOnce(bool tray_only) {
     LARGE_INTEGER now_qpc{};
     QueryPerformanceCounter(&now_qpc);
     const uint64_t current_qpc = static_cast<uint64_t>(now_qpc.QuadPart);
@@ -262,23 +267,7 @@ void SnapshotEngine::CollectOnce() {
             : static_cast<double>(mem.dwMemoryLoad);
     }
 
-    // 2. Network throughput via GetIfTable2
-    uint64_t net_in = 0, net_out = 0;
-    uint32_t net_adapters = 0;
-    if (SampleNetworkTotals(net_in, net_out, net_adapters)) {
-        snap->network.active_adapters = net_adapters;
-        if (has_prev_net_ && elapsed_sec > 0.0) {
-            const uint64_t in_d = net_in >= prev_net_in_ ? (net_in - prev_net_in_) : 0;
-            const uint64_t out_d = net_out >= prev_net_out_ ? (net_out - prev_net_out_) : 0;
-            snap->network.recv_bps = ComputeBytesPerSec(in_d, elapsed_sec);
-            snap->network.sent_bps = ComputeBytesPerSec(out_d, elapsed_sec);
-        }
-        prev_net_in_ = net_in;
-        prev_net_out_ = net_out;
-        has_prev_net_ = true;
-    }
-
-    // 3. Per-core CPU
+    // 2. Per-core CPU (always needed for both UI and tray live CPU bar)
     uint64_t total_system_time_delta = 0;
     std::vector<NtSystemProcessorPerformanceInformation> core_info(logical_cpu_count_);
     ULONG core_ret_len = 0;
@@ -307,6 +296,36 @@ void SnapshotEngine::CollectOnce() {
         }
         if (has_prev && returned_cores > 0) snap->total_cpu_percent = sum_core_pct / static_cast<double>(returned_cores);
     }
+
+    // Ultra-light tray-only mode: skip process list, EnumWindows, PDH GPU, WMI, and network polling
+    if (tray_only) {
+        net_etw_.DrainBytes();
+        PushHistorySample(cpu_history_, static_cast<float>(snap->total_cpu_percent));
+        PushHistorySample(ram_history_, static_cast<float>(snap->memory.memory_load_percent));
+        snap->cpu_history = cpu_history_;
+        snap->ram_history = ram_history_;
+        { std::lock_guard<std::mutex> lock(snapshot_mutex_); latest_snapshot_ = std::move(snap); }
+        if (notify_event_ != nullptr) SetEvent(static_cast<HANDLE>(notify_event_));
+        return;
+    }
+
+    // 3. Network throughput via GetIfTable2
+    uint64_t net_in = 0, net_out = 0;
+    uint32_t net_adapters = 0;
+    if (SampleNetworkTotals(net_in, net_out, net_adapters)) {
+        snap->network.active_adapters = net_adapters;
+        if (has_prev_net_ && elapsed_sec > 0.0) {
+            const uint64_t in_d = net_in >= prev_net_in_ ? (net_in - prev_net_in_) : 0;
+            const uint64_t out_d = net_out >= prev_net_out_ ? (net_out - prev_net_out_) : 0;
+            snap->network.recv_bps = ComputeBytesPerSec(in_d, elapsed_sec);
+            snap->network.sent_bps = ComputeBytesPerSec(out_d, elapsed_sec);
+        }
+        prev_net_in_ = net_in;
+        prev_net_out_ = net_out;
+        has_prev_net_ = true;
+    }
+
+
 
     // 4. Tab-scoped GPU + Thermal Zone + CPU clock
     const bool want_gpu = poll_gpu_.load(), want_sensors = poll_sensors_.load();
@@ -411,6 +430,16 @@ void SnapshotEngine::CollectOnce() {
     }
 
     prev_procs_ = std::move(next_prev_procs);
+    if ((sequence_ % 30u == 0u) && desc_cache_.size() > 128u) {
+        for (auto it = desc_cache_.begin(); it != desc_cache_.end();) {
+            auto pit = prev_procs_.find(it->first);
+            if (pit == prev_procs_.end() || pit->second.create_time != it->second.create_time) {
+                it = desc_cache_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
     snap->total_processes = static_cast<uint32_t>(snap->processes.size());
 
     PushHistorySample(cpu_history_, static_cast<float>(snap->total_cpu_percent));

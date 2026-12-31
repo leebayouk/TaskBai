@@ -54,6 +54,7 @@ struct GpuMonitor::Impl {
     uint32_t vendor_id = 0;
     uint64_t dedicated_vram = 0;
     uint64_t shared_vram = 0;
+
     PDH_HQUERY pdh_query = nullptr;
     PDH_HCOUNTER gpu_counter = nullptr;
     PDH_HCOUNTER vram_proc_counter = nullptr;
@@ -62,7 +63,13 @@ struct GpuMonitor::Impl {
     uint32_t pdh_fail_count = 0;
     uint32_t sample_count = 0;
 
+    // Reusable PDH scratch buffers (avoid per-second heap churn)
+    std::vector<uint8_t> gpu_buf;
+    std::vector<uint8_t> vram_buf;
+    std::vector<uint8_t> thermal_buf;
+
     HMODULE adl_dll = nullptr;
+    bool adl_created = false;
     bool adl_ready = false;
     int adl_adapter_index = 0;
     AdlMainControlDestroyFn adl_destroy = nullptr;
@@ -71,6 +78,7 @@ struct GpuMonitor::Impl {
     AdlOverdrive5FanGetFn adl_fan = nullptr;
 
     HMODULE nv_dll = nullptr;
+    bool nv_initialized = false;
     bool nv_ready = false;
     void* nv_gpu = nullptr;
     NvUnloadFn nv_unload = nullptr;
@@ -142,9 +150,13 @@ struct GpuMonitor::Impl {
                 adl_temp = reinterpret_cast<AdlOverdrive5TempGetFn>(GetProcAddress(adl_dll, "ADL_Overdrive5_Temperature_Get"));
                 adl_activity = reinterpret_cast<AdlOverdrive5ActivityGetFn>(GetProcAddress(adl_dll, "ADL_Overdrive5_CurrentActivity_Get"));
                 adl_fan = reinterpret_cast<AdlOverdrive5FanGetFn>(GetProcAddress(adl_dll, "ADL_Overdrive5_FanSpeed_Get"));
-                int count = 0;
-                if (create_fn != nullptr && create_fn(&AdlAlloc, 1) == 0 && num_fn != nullptr && num_fn(&count) == 0 && count > 0) {
-                    adl_adapter_index = 0; adl_ready = true;
+                if (create_fn != nullptr && create_fn(&AdlAlloc, 1) == 0) {
+                    adl_created = true;
+                    int count = 0;
+                    if (num_fn != nullptr && num_fn(&count) == 0 && count > 0) {
+                        adl_adapter_index = 0;
+                        adl_ready = true;
+                    }
                 }
             }
         } else if (vendor_id == 0x10DE) {
@@ -158,9 +170,14 @@ struct GpuMonitor::Impl {
                     nv_thermal = reinterpret_cast<NvGetThermalFn>(qi(0xE3640A56u));
                     nv_clocks = reinterpret_cast<NvGetClocksFn>(qi(0xDCB616C3u));
                     nv_tach = reinterpret_cast<NvGetTachFn>(qi(0x5F608315u));
-                    if (init_fn != nullptr && enum_fn != nullptr && init_fn() == 0) {
-                        void* gpus[64]{}; unsigned int count = 0;
-                        if (enum_fn(gpus, &count) == 0 && count > 0) { nv_gpu = gpus[0]; nv_ready = true; }
+                    if (init_fn != nullptr && init_fn() == 0) {
+                        nv_initialized = true;
+                        void* gpus[64]{};
+                        unsigned int count = 0;
+                        if (enum_fn != nullptr && enum_fn(gpus, &count) == 0 && count > 0) {
+                            nv_gpu = gpus[0];
+                            nv_ready = true;
+                        }
                     }
                 }
             }
@@ -169,9 +186,9 @@ struct GpuMonitor::Impl {
 
     ~Impl() {
         if (pdh_query != nullptr) PdhCloseQuery(pdh_query);
-        if (adl_ready && adl_destroy != nullptr) adl_destroy();
+        if (adl_created && adl_destroy != nullptr) adl_destroy();
         if (adl_dll != nullptr) FreeLibrary(adl_dll);
-        if (nv_ready && nv_unload != nullptr) nv_unload();
+        if (nv_initialized && nv_unload != nullptr) nv_unload();
         if (nv_dll != nullptr) FreeLibrary(nv_dll);
     }
 };
@@ -213,12 +230,13 @@ GpuLiveMetrics GpuMonitor::Sample(bool include_sensors) {
         }
     } else if (impl_->pdh_primed) {
         impl_->pdh_fail_count = 0;
-        if (impl_->thermal_counter != nullptr) {
+
+        if (include_sensors && impl_->thermal_counter != nullptr) {
             DWORD tbuf_size = 0, titem_count = 0;
             PDH_STATUS tst = PdhGetFormattedCounterArrayW(impl_->thermal_counter, PDH_FMT_DOUBLE, &tbuf_size, &titem_count, nullptr);
             if (tst == static_cast<PDH_STATUS>(PDH_MORE_DATA) && tbuf_size > 0 && tbuf_size < 1024 * 1024) {
-                std::vector<uint8_t> tbuf(tbuf_size);
-                auto* titems = reinterpret_cast<PDH_FMT_COUNTERVALUE_ITEM_W*>(tbuf.data());
+                if (impl_->thermal_buf.size() < tbuf_size) impl_->thermal_buf.resize(tbuf_size);
+                auto* titems = reinterpret_cast<PDH_FMT_COUNTERVALUE_ITEM_W*>(impl_->thermal_buf.data());
                 if (PdhGetFormattedCounterArrayW(impl_->thermal_counter, PDH_FMT_DOUBLE, &tbuf_size, &titem_count, titems) == ERROR_SUCCESS) {
                     int32_t max_c = -1;
                     for (DWORD i = 0; i < titem_count; ++i) {
@@ -230,31 +248,40 @@ GpuLiveMetrics GpuMonitor::Sample(bool include_sensors) {
                 }
             }
         }
+
         if (impl_->gpu_counter != nullptr) {
-        DWORD buf_size = 0, item_count = 0;
-        PDH_STATUS st = PdhGetFormattedCounterArrayW(impl_->gpu_counter, PDH_FMT_DOUBLE, &buf_size, &item_count, nullptr);
-        if (st == static_cast<PDH_STATUS>(PDH_MORE_DATA) && buf_size > 0 && buf_size < 16 * 1024 * 1024) {
-            std::vector<uint8_t> buf(buf_size);
-            auto* items = reinterpret_cast<PDH_FMT_COUNTERVALUE_ITEM_W*>(buf.data());
-            if (PdhGetFormattedCounterArrayW(impl_->gpu_counter, PDH_FMT_DOUBLE, &buf_size, &item_count, items) == ERROR_SUCCESS) {
-                double eng_3d = 0.0, eng_max = 0.0;
-                for (DWORD i = 0; i < item_count; ++i) {
-                    if (items[i].FmtValue.CStatus != ERROR_SUCCESS) continue;
-                    const double val = items[i].FmtValue.doubleValue;
-                    if (!std::isfinite(val) || val <= 0.0) continue;
-                    if (items[i].szName != nullptr && wcsstr(items[i].szName, L"engtype_3D") != nullptr) eng_3d += val;
-                    if (val > eng_max) eng_max = val;
+            DWORD buf_size = 0, item_count = 0;
+            PDH_STATUS st = PdhGetFormattedCounterArrayW(impl_->gpu_counter, PDH_FMT_DOUBLE, &buf_size, &item_count, nullptr);
+            if (st == static_cast<PDH_STATUS>(PDH_MORE_DATA) && buf_size > 0 && buf_size < 16 * 1024 * 1024) {
+                if (impl_->gpu_buf.size() < buf_size) impl_->gpu_buf.resize(buf_size);
+                auto* items = reinterpret_cast<PDH_FMT_COUNTERVALUE_ITEM_W*>(impl_->gpu_buf.data());
+                if (PdhGetFormattedCounterArrayW(impl_->gpu_counter, PDH_FMT_DOUBLE, &buf_size, &item_count, items) == ERROR_SUCCESS) {
+                    double eng_3d = 0.0, eng_max = 0.0;
+                    for (DWORD i = 0; i < item_count; ++i) {
+                        if (items[i].FmtValue.CStatus != ERROR_SUCCESS) continue;
+                        const double val = items[i].FmtValue.doubleValue;
+                        if (!std::isfinite(val) || val <= 0.0) continue;
+                        if (items[i].szName != nullptr) {
+                            if (wcsstr(items[i].szName, L"engtype_3D") != nullptr) eng_3d += val;
+                            uint32_t pid = 0;
+                            if (ParsePdhInstancePid(items[i].szName, pid) && pid != 0) {
+                                double& acc = out.per_pid_gpu_percent[pid];
+                                acc = std::min(100.0, acc + val);
+                            }
+                        }
+                        if (val > eng_max) eng_max = val;
+                    }
+                    out.utilization_percent = std::clamp(std::max(eng_3d, eng_max), 0.0, 100.0);
                 }
-                out.utilization_percent = std::clamp(std::max(eng_3d, eng_max), 0.0, 100.0);
             }
         }
-        }
+
         if (impl_->vram_proc_counter != nullptr) {
             DWORD vbuf_size = 0, vitem_count = 0;
             PDH_STATUS vst = PdhGetFormattedCounterArrayW(impl_->vram_proc_counter, PDH_FMT_LARGE, &vbuf_size, &vitem_count, nullptr);
             if (vst == static_cast<PDH_STATUS>(PDH_MORE_DATA) && vbuf_size > 0 && vbuf_size < 16 * 1024 * 1024) {
-                std::vector<uint8_t> vbuf(vbuf_size);
-                auto* vitems = reinterpret_cast<PDH_FMT_COUNTERVALUE_ITEM_W*>(vbuf.data());
+                if (impl_->vram_buf.size() < vbuf_size) impl_->vram_buf.resize(vbuf_size);
+                auto* vitems = reinterpret_cast<PDH_FMT_COUNTERVALUE_ITEM_W*>(impl_->vram_buf.data());
                 if (PdhGetFormattedCounterArrayW(impl_->vram_proc_counter, PDH_FMT_LARGE, &vbuf_size, &vitem_count, vitems) == ERROR_SUCCESS) {
                     for (DWORD i = 0; i < vitem_count; ++i) {
                         if (vitems[i].FmtValue.CStatus != ERROR_SUCCESS || vitems[i].szName == nullptr) continue;

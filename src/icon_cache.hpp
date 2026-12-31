@@ -29,7 +29,7 @@ public:
     void Shutdown();
 
     // Uploads finished background RGBA icon bitmaps to DX11 textures (microseconds, zero disk I/O).
-    void PumpUploads();
+    bool PumpUploads();
 
     ID3D11ShaderResourceView* AppLogoSrv() const noexcept { return app_logo_srv_.Get(); }
     ID3D11ShaderResourceView* DefaultProcessSrv() const noexcept { return default_proc_srv_.Get(); }
@@ -68,6 +68,7 @@ private:
     std::unordered_map<std::wstring, Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>> path_icons_;
 
     std::atomic<bool> running_{false};
+    std::atomic<uint32_t> cache_gen_{0};
     std::mutex req_mutex_;
     std::condition_variable req_cv_;
     std::deque<PendingRequest> req_queue_;

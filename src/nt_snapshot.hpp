@@ -103,6 +103,7 @@ public:
     bool IsPaused() const noexcept { return paused_.load(); }
 
     void SetWindowMinimized(bool minimized);
+    void SetTrayOnlyMode(bool tray_only);
     void SetGpuPollingScope(bool poll_gpu, bool poll_sensors);
 
     void RequestImmediateRefresh();
@@ -128,7 +129,7 @@ private:
     };
 
     void WorkerLoop();
-    void CollectOnce();
+    void CollectOnce(bool tray_only);
     std::string ResolveFileDescription(uint32_t pid, int64_t create_time, int& budget);
 
     using NtQuerySystemInformationFn = long(__stdcall*)(unsigned long, void*, unsigned long, unsigned long*);
@@ -139,6 +140,7 @@ private:
     std::atomic<bool> running_{false};
     std::atomic<bool> paused_{false};
     std::atomic<bool> minimized_{false};
+    std::atomic<bool> tray_only_{false};
     std::atomic<bool> poll_gpu_{false};
     std::atomic<bool> poll_sensors_{false};
     std::atomic<uint32_t> interval_ms_{1000};

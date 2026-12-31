@@ -8,7 +8,9 @@
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <cstring>
 #include <cwctype>
 #include <string>
 
@@ -30,6 +32,62 @@ struct CoreTempSharedData {
     unsigned char ucFahrenheit;
     unsigned char ucDeltaToTjMax;
 };
+
+#pragma pack(push, 1)
+struct HWiNFOSharedMemHeader {
+    DWORD dwSignature;      // 'HWiS' (0x53695748)
+    DWORD dwVersion;
+    DWORD dwRevision;
+    int64_t poll_time;
+    DWORD dwOffsetOfSensorSection;
+    DWORD dwSizeOfSensorElement;
+    DWORD dwNumSensorElements;
+    DWORD dwOffsetOfReadingSection;
+    DWORD dwSizeOfReadingElement;
+    DWORD dwNumReadingElements;
+};
+
+struct HWiNFOReadingElementPrefix {
+    DWORD tReading;         // 1 = Temperature
+    DWORD dwSensorIndex;
+    DWORD dwReadingID;
+    char szLabelOrig[128];
+    char szLabelUser[128];
+    char szUnit[16];
+    double Value;
+};
+#pragma pack(pop)
+
+bool ContainsIAscii(std::string_view haystack, std::string_view needle) {
+    if (needle.empty() || needle.size() > haystack.size()) return false;
+    for (size_t i = 0; i <= haystack.size() - needle.size(); ++i) {
+        bool ok = true;
+        for (size_t j = 0; j < needle.size(); ++j) {
+            if (std::tolower(static_cast<unsigned char>(haystack[i + j])) !=
+                std::tolower(static_cast<unsigned char>(needle[j]))) {
+                ok = false;
+                break;
+            }
+        }
+        if (ok) return true;
+    }
+    return false;
+}
+
+bool ContainsIWide(std::wstring_view haystack, std::wstring_view needle) {
+    if (needle.empty() || needle.size() > haystack.size()) return false;
+    for (size_t i = 0; i <= haystack.size() - needle.size(); ++i) {
+        bool ok = true;
+        for (size_t j = 0; j < needle.size(); ++j) {
+            if (std::towlower(haystack[i + j]) != std::towlower(needle[j])) {
+                ok = false;
+                break;
+            }
+        }
+        if (ok) return true;
+    }
+    return false;
+}
 
 bool QueryCoreTempSharedMemory(CpuTempReading& out) {
     HANDLE mapping = OpenFileMappingW(FILE_MAP_READ, FALSE, L"CoreTempMappingObject");
@@ -80,19 +138,79 @@ bool QueryCoreTempSharedMemory(CpuTempReading& out) {
     return true;
 }
 
-bool ContainsIWide(std::wstring_view haystack, std::wstring_view needle) {
-    if (needle.empty() || needle.size() > haystack.size()) return false;
-    for (size_t i = 0; i <= haystack.size() - needle.size(); ++i) {
-        bool ok = true;
-        for (size_t j = 0; j < needle.size(); ++j) {
-            if (std::towlower(haystack[i + j]) != std::towlower(needle[j])) {
-                ok = false;
-                break;
-            }
-        }
-        if (ok) return true;
+bool QueryHWiNFOSharedMemory(CpuTempReading& out) {
+    HANDLE mapping = OpenFileMappingW(FILE_MAP_READ, FALSE, L"Global\\HWiNFO_SENS_SM2");
+    if (mapping == nullptr) return false;
+
+    const auto* hdr = static_cast<const HWiNFOSharedMemHeader*>(
+        MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, sizeof(HWiNFOSharedMemHeader))
+    );
+    if (hdr == nullptr) {
+        CloseHandle(mapping);
+        return false;
     }
-    return false;
+
+    const DWORD sig = hdr->dwSignature;
+    const DWORD read_off = hdr->dwOffsetOfReadingSection;
+    const DWORD read_sz = hdr->dwSizeOfReadingElement;
+    const DWORD read_cnt = std::min<DWORD>(hdr->dwNumReadingElements, 4096u);
+    UnmapViewOfFile(hdr);
+
+    if (sig != 0x53695748u ||
+        read_off < sizeof(HWiNFOSharedMemHeader) ||
+        read_sz < sizeof(HWiNFOReadingElementPrefix) ||
+        read_sz > 65536u ||
+        read_cnt == 0) {
+        CloseHandle(mapping);
+        return false;
+    }
+    const uint64_t total_map_u64 = static_cast<uint64_t>(read_off) + static_cast<uint64_t>(read_sz) * static_cast<uint64_t>(read_cnt);
+    const size_t total_map = static_cast<size_t>(total_map_u64);
+    if (total_map_u64 > 16u * 1024u * 1024u) {
+        CloseHandle(mapping);
+        return false;
+    }
+
+    const auto* base = static_cast<const uint8_t*>(MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, total_map));
+    if (base == nullptr) {
+        CloseHandle(mapping);
+        return false;
+    }
+
+    int32_t pkg_temp = -1;
+    int32_t max_core = -1;
+    std::vector<int32_t> cores;
+
+    for (DWORD i = 0; i < read_cnt; ++i) {
+        const auto* elem = reinterpret_cast<const HWiNFOReadingElementPrefix*>(base + read_off + static_cast<size_t>(i) * read_sz);
+        if (elem->tReading != 1) continue;  // 1 == SENSOR_TYPE_TEMP
+        if (!std::isfinite(elem->Value) || elem->Value < 10.0 || elem->Value > 125.0) continue;
+
+        const size_t label_len = strnlen(elem->szLabelOrig, sizeof(elem->szLabelOrig));
+        const std::string_view label(elem->szLabelOrig, label_len);
+        const int32_t c = static_cast<int32_t>(std::lround(elem->Value));
+
+        if (ContainsIAscii(label, "CPU Package") ||
+            ContainsIAscii(label, "CPU (Tctl/Tdie)") ||
+            ContainsIAscii(label, "CPU Die") ||
+            ContainsIAscii(label, "Core Max") ||
+            ContainsIAscii(label, "Core Temperatures")) {
+            pkg_temp = c;
+        } else if (ContainsIAscii(label, "Core #") && !ContainsIAscii(label, "Distance")) {
+            if (cores.size() < 16) cores.push_back(c);
+            if (c > max_core) max_core = c;
+        }
+    }
+
+    UnmapViewOfFile(base);
+    CloseHandle(mapping);
+
+    const int32_t best = pkg_temp >= 0 ? pkg_temp : max_core;
+    if (best < 0) return false;
+    out.temp_c = best;
+    out.core_temps_c = std::move(cores);
+    out.source = "HWiNFO";
+    return true;
 }
 
 Microsoft::WRL::ComPtr<IWbemServices> ConnectWmiNamespace(IWbemLocator* loc, const wchar_t* ns) {
@@ -215,20 +333,31 @@ int32_t QueryAcpiWmi(IWbemServices* svc) {
 
 struct CpuTempMonitor::Impl {
     bool com_initialized = false;
-    bool initialized = false;
+    bool locator_ready = false;
+    uint32_t sample_ticks = 0;
+    bool acpi_unavailable = false;
     Microsoft::WRL::ComPtr<IWbemLocator> locator;
     Microsoft::WRL::ComPtr<IWbemServices> lhm_svc;
     Microsoft::WRL::ComPtr<IWbemServices> ohm_svc;
     Microsoft::WRL::ComPtr<IWbemServices> acpi_svc;
 
     void EnsureInit() {
-        if (initialized) return;
-        initialized = true;
-        if (SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) com_initialized = true;
-        if (FAILED(CoCreateInstance(CLSID_WbemLocator, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(locator.GetAddressOf()))) || !locator) return;
-        lhm_svc = ConnectWmiNamespace(locator.Get(), L"ROOT\\LibreHardwareMonitor");
-        if (!lhm_svc) ohm_svc = ConnectWmiNamespace(locator.Get(), L"ROOT\\OpenHardwareMonitor");
-        acpi_svc = ConnectWmiNamespace(locator.Get(), L"ROOT\\WMI");
+        ++sample_ticks;
+        if (!locator_ready) {
+            locator_ready = true;
+            if (SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) com_initialized = true;
+            CoCreateInstance(CLSID_WbemLocator, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(locator.GetAddressOf()));
+        }
+        if (!locator) return;
+
+        // Connect immediately on first call, and retry LHM/OHM every 15 ticks in case user launches them later
+        if (sample_ticks == 1 || (!lhm_svc && !ohm_svc && (sample_ticks % 15 == 0))) {
+            if (!lhm_svc) lhm_svc = ConnectWmiNamespace(locator.Get(), L"ROOT\\LibreHardwareMonitor");
+            if (!lhm_svc && !ohm_svc) ohm_svc = ConnectWmiNamespace(locator.Get(), L"ROOT\\OpenHardwareMonitor");
+        }
+        if (sample_ticks == 1 && !acpi_svc) {
+            acpi_svc = ConnectWmiNamespace(locator.Get(), L"ROOT\\WMI");
+        }
     }
 
     ~Impl() {
@@ -249,15 +378,16 @@ CpuTempMonitor::~CpuTempMonitor() {
 CpuTempReading CpuTempMonitor::Sample(int32_t pdh_fallback_c) {
     CpuTempReading out{};
 
-    // Tier 1: Core Temp native Shared Memory (exact Core Temp per-core + TjMax, zero driver in TaskBai)
-    if (QueryCoreTempSharedMemory(out)) {
-        return out;
-    }
+    // Tier 1: Core Temp Shared Memory
+    if (QueryCoreTempSharedMemory(out)) return out;
+
+    // Tier 2: HWiNFO Shared Memory
+    if (QueryHWiNFOSharedMemory(out)) return out;
 
     if (impl_ == nullptr) return out;
     impl_->EnsureInit();
 
-    // Tier 2: LibreHardwareMonitor WMI
+    // Tier 3: LibreHardwareMonitor WMI
     if (impl_->lhm_svc) {
         const int32_t c = QueryHardwareMonitorWmi(impl_->lhm_svc.Get(), out.core_temps_c);
         if (c >= 0) {
@@ -266,7 +396,7 @@ CpuTempReading CpuTempMonitor::Sample(int32_t pdh_fallback_c) {
             return out;
         }
     }
-    // Tier 3: OpenHardwareMonitor WMI
+    // Tier 4: OpenHardwareMonitor WMI
     if (impl_->ohm_svc) {
         const int32_t c = QueryHardwareMonitorWmi(impl_->ohm_svc.Get(), out.core_temps_c);
         if (c >= 0) {
@@ -275,16 +405,17 @@ CpuTempReading CpuTempMonitor::Sample(int32_t pdh_fallback_c) {
             return out;
         }
     }
-    // Tier 4: ACPI WMI
-    if (impl_->acpi_svc) {
+    // Tier 5: ACPI WMI (stop hammering WmiPrvSE if motherboard exposes no ACPI thermal zone)
+    if (impl_->acpi_svc && !impl_->acpi_unavailable) {
         const int32_t c = QueryAcpiWmi(impl_->acpi_svc.Get());
         if (c >= 0) {
             out.temp_c = c;
             out.source = "ACPI WMI";
             return out;
         }
+        impl_->acpi_unavailable = true;
     }
-    // Tier 5: PDH Thermal Zone
+    // Tier 6: PDH Thermal Zone
     if (pdh_fallback_c >= 10 && pdh_fallback_c <= 125) {
         out.temp_c = pdh_fallback_c;
         out.source = "ACPI Thermal Zone";

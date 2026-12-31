@@ -17,61 +17,19 @@ const char* ThemeModeName(ThemeMode mode) {
     }
 }
 
-const char* ThemeModeShortLabel(ThemeMode mode) {
-    switch (mode) {
-        case ThemeMode::OledDark: return "OLED";
-        case ThemeMode::Slate:    return "Slate";
-        case ThemeMode::Light:    return "Light";
-        default:                  return "Light";
-    }
-}
-
-const char* AccentPresetName(uint32_t preset) {
-    switch (preset) {
-        case 0: return "Cyan";
-        case 1: return "Blue";
-        case 2: return "Emerald";
-        case 3: return "Amber";
-        case 4: return "Rose";
-        case 5: return "Violet";
-        default: return "Cyan";
-    }
-}
-
 bool IsDarkTheme(ThemeMode mode) {
     return mode != ThemeMode::Light;
 }
 
-ThemeMode NextThemeMode(ThemeMode mode) {
-    switch (mode) {
-        case ThemeMode::Light:    return ThemeMode::Slate;
-        case ThemeMode::Slate:    return ThemeMode::OledDark;
-        case ThemeMode::OledDark: return ThemeMode::Light;
-        default:                  return ThemeMode::Light;
-    }
-}
-
-void GetAccentRgba(ThemeMode mode, uint32_t accent_preset, float out_rgba[4]) {
+void GetAccentRgba(ThemeMode mode, float out_rgba[4]) {
     const bool light = (mode == ThemeMode::Light);
-    switch (accent_preset) {
-        case 1:  // Blue
-            out_rgba[0] = light ? 0.04f : 0.36f; out_rgba[1] = light ? 0.34f : 0.68f; out_rgba[2] = light ? 0.72f : 0.98f; break;
-        case 2:  // Emerald
-            out_rgba[0] = light ? 0.04f : 0.24f; out_rgba[1] = light ? 0.46f : 0.84f; out_rgba[2] = light ? 0.26f : 0.56f; break;
-        case 3:  // Amber
-            out_rgba[0] = light ? 0.66f : 0.95f; out_rgba[1] = light ? 0.40f : 0.72f; out_rgba[2] = light ? 0.04f : 0.22f; break;
-        case 4:  // Rose
-            out_rgba[0] = light ? 0.70f : 0.94f; out_rgba[1] = light ? 0.16f : 0.42f; out_rgba[2] = light ? 0.34f : 0.58f; break;
-        case 5:  // Violet
-            out_rgba[0] = light ? 0.40f : 0.68f; out_rgba[1] = light ? 0.22f : 0.52f; out_rgba[2] = light ? 0.72f : 0.98f; break;
-        case 0:
-        default: // Cyan
-            out_rgba[0] = light ? 0.03f : 0.26f; out_rgba[1] = light ? 0.42f : 0.84f; out_rgba[2] = light ? 0.56f : 0.92f; break;
-    }
+    out_rgba[0] = light ? 0.03f : 0.26f;
+    out_rgba[1] = light ? 0.42f : 0.84f;
+    out_rgba[2] = light ? 0.56f : 0.92f;
     out_rgba[3] = 1.0f;
 }
 
-void ApplyImGuiTheme(ThemeMode mode, uint32_t accent_preset, float out_clear_color[4]) {
+void ApplyImGuiTheme(ThemeMode mode, float out_clear_color[4]) {
     if (mode == ThemeMode::Light) {
         ImGui::StyleColorsLight();
     } else {
@@ -79,7 +37,7 @@ void ApplyImGuiTheme(ThemeMode mode, uint32_t accent_preset, float out_clear_col
     }
 
     float ac[4]{};
-    GetAccentRgba(mode, accent_preset, ac);
+    GetAccentRgba(mode, ac);
 
     ImGuiStyle& style = ImGui::GetStyle();
     style.WindowRounding = 0.0f;
@@ -101,7 +59,6 @@ void ApplyImGuiTheme(ThemeMode mode, uint32_t accent_preset, float out_clear_col
 
     ImVec4* c = style.Colors;
     if (mode == ThemeMode::Light) {
-        // Exact Windows 10 Task Manager light theme palette
         out_clear_color[0] = 1.000f; out_clear_color[1] = 1.000f; out_clear_color[2] = 1.000f; out_clear_color[3] = 1.000f;
         c[ImGuiCol_WindowBg] = ImVec4(1.000f, 1.000f, 1.000f, 1.00f);
         c[ImGuiCol_ChildBg] = ImVec4(0.980f, 0.982f, 0.986f, 1.00f);

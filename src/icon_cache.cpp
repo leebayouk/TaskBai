@@ -172,6 +172,7 @@ void IconCache::WorkerLoop() {
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
     const HRESULT com_hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     std::unordered_set<std::wstring> extracted_paths;
+    uint32_t local_gen = cache_gen_.load(std::memory_order_relaxed);
 
     while (running_.load()) {
         PendingRequest req{};
@@ -183,6 +184,11 @@ void IconCache::WorkerLoop() {
             req_queue_.pop_front();
         }
 
+        const uint32_t cur_gen = cache_gen_.load(std::memory_order_relaxed);
+        if (cur_gen != local_gen) {
+            extracted_paths.clear();
+            local_gen = cur_gen;
+        }
         ReadyIcon ready{};
         ready.pid = req.pid;
         ready.create_time = req.create_time;
@@ -223,8 +229,9 @@ void IconCache::WorkerLoop() {
     if (SUCCEEDED(com_hr)) CoUninitialize();
 }
 
-void IconCache::PumpUploads() {
-    int budget = 10;
+bool IconCache::PumpUploads() {
+    int budget = 12;
+    bool uploaded_any = false;
     while (budget-- > 0) {
         ReadyIcon item{};
         {
@@ -234,17 +241,22 @@ void IconCache::PumpUploads() {
             ready_queue_.pop_front();
         }
 
-        auto& slot = pid_cache_[item.pid];
-        if (slot.create_time == item.create_time) {
-            slot.path_key = item.path_key;
-            slot.queued_or_done = true;
+        if (auto it = pid_cache_.find(item.pid); it != pid_cache_.end() && it->second.create_time == item.create_time) {
+            it->second.path_key = item.path_key;
+            it->second.queued_or_done = true;
         }
 
         if (!item.path_key.empty() && !item.rgba.empty()) {
-            if (path_icons_.size() > 256) path_icons_.clear();
+            if (path_icons_.size() > 256) {
+                path_icons_.clear();
+                cache_gen_.fetch_add(1, std::memory_order_relaxed);
+            }
             path_icons_[item.path_key] = CreateSrvFromRgba(item.rgba, item.size_px);
+            uploaded_any = true;
         }
     }
+    std::lock_guard<std::mutex> lock(ready_mutex_);
+    return uploaded_any || !ready_queue_.empty();
 }
 
 ID3D11ShaderResourceView* IconCache::GetProcessIcon(uint32_t pid, int64_t create_time) {
