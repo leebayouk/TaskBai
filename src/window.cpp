@@ -13,7 +13,7 @@ namespace taskbai {
 namespace {
 constexpr int kDefaultWidth = 1180;
 constexpr int kDefaultHeight = 720;
-constexpr int kMinWidth = 820;
+constexpr int kMinWidth = 840;
 constexpr int kMinHeight = 520;
 constexpr int kResizeBorder = 6;
 
@@ -23,13 +23,28 @@ void ApplyDwmPreferences(HWND hwnd) {
     const DWORD corner_pref = 2;
     DwmSetWindowAttribute(hwnd, 33, &corner_pref, sizeof(corner_pref));
 }
+
+uint32_t QueryWindowDpi(HWND hwnd) {
+    HMODULE user32 = GetModuleHandleW(L"user32.dll");
+    if (user32 != nullptr) {
+        using GetDpiForWindowFn = UINT(WINAPI*)(HWND);
+        auto fn = reinterpret_cast<GetDpiForWindowFn>(GetProcAddress(user32, "GetDpiForWindow"));
+        if (fn != nullptr) {
+            const UINT dpi = fn(hwnd);
+            if (dpi >= 72 && dpi <= 480) return dpi;
+        }
+    }
+    return 96;
+}
 }  // namespace
 
 AppWindow::~AppWindow() { Destroy(); }
 
-bool AppWindow::Create(HINSTANCE instance, UINT activate_msg, bool start_minimized) {
+bool AppWindow::Create(HINSTANCE instance, UINT activate_msg, bool start_minimized, const UserPrefs& prefs) {
     instance_ = instance;
     activate_msg_ = activate_msg;
+    minimize_to_tray_ = prefs.minimize_to_tray;
+    taskbar_created_msg_ = RegisterWindowMessageW(L"TaskbarCreated");
 
     icon_big_ = static_cast<HICON>(LoadImageW(
         instance_, MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON,
@@ -47,34 +62,70 @@ bool AppWindow::Create(HINSTANCE instance, UINT activate_msg, bool start_minimiz
     wc.hIconSm = icon_small_;
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     wc.lpszClassName = kWindowClassName;
-    if (RegisterClassExW(&wc) == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
-        return false;
+    if (RegisterClassExW(&wc) == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return false;
+
+    int win_w = kDefaultWidth;
+    int win_h = kDefaultHeight;
+    int pos_x = (GetSystemMetrics(SM_CXSCREEN) - win_w) / 2;
+    int pos_y = (GetSystemMetrics(SM_CYSCREEN) - win_h) / 2;
+
+    if (prefs.has_window_rect) {
+        RECT candidate{prefs.win_x, prefs.win_y, prefs.win_x + prefs.win_w, prefs.win_y + prefs.win_h};
+        if (MonitorFromRect(&candidate, MONITOR_DEFAULTTONULL) != nullptr) {
+            pos_x = prefs.win_x;
+            pos_y = prefs.win_y;
+            win_w = prefs.win_w;
+            win_h = prefs.win_h;
+        }
     }
 
-    const int pos_x = (GetSystemMetrics(SM_CXSCREEN) - kDefaultWidth) / 2;
-    const int pos_y = (GetSystemMetrics(SM_CYSCREEN) - kDefaultHeight) / 2;
     const DWORD style = WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU;
-
     hwnd_ = CreateWindowExW(
         WS_EX_APPWINDOW, kWindowClassName, L"TaskBai", style,
-        pos_x, pos_y, kDefaultWidth, kDefaultHeight, nullptr, nullptr, instance_, this);
+        pos_x, pos_y, win_w, win_h, nullptr, nullptr, instance_, this);
     if (hwnd_ == nullptr) return false;
+
+    current_dpi_ = QueryWindowDpi(hwnd_);
 
     if (icon_big_ != nullptr) SendMessageW(hwnd_, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(icon_big_));
     if (icon_small_ != nullptr) SendMessageW(hwnd_, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(icon_small_));
 
     ApplyDwmPreferences(hwnd_);
     SetWindowPos(hwnd_, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
-    ShowWindow(hwnd_, start_minimized ? SW_SHOWMINIMIZED : SW_SHOWDEFAULT);
+
+    if (icon_small_ != nullptr) {
+        tray_.Create(hwnd_, icon_small_, L"TaskBai");
+    }
+
+    if (start_minimized) {
+        if (minimize_to_tray_) HideToTray();
+        else ShowWindow(hwnd_, SW_SHOWMINIMIZED);
+    } else {
+        ShowWindow(hwnd_, prefs.win_maximized ? SW_SHOWMAXIMIZED : SW_SHOWDEFAULT);
+    }
     UpdateWindow(hwnd_);
     return true;
 }
 
 void AppWindow::Destroy() {
+    tray_.Destroy();
     if (hwnd_ != nullptr) { DestroyWindow(hwnd_); hwnd_ = nullptr; }
     if (instance_ != nullptr) { UnregisterClassW(kWindowClassName, instance_); instance_ = nullptr; }
     if (icon_big_ != nullptr) { DestroyIcon(icon_big_); icon_big_ = nullptr; }
     if (icon_small_ != nullptr) { DestroyIcon(icon_small_); icon_small_ = nullptr; }
+}
+
+void AppWindow::SetOpacityPercent(uint32_t pct) const {
+    if (hwnd_ == nullptr) return;
+    if (pct > 100) pct = 100;
+    if (pct < 80) pct = 80;
+    LONG_PTR ex = GetWindowLongPtrW(hwnd_, GWL_EXSTYLE);
+    if (pct >= 100) {
+        if ((ex & WS_EX_LAYERED) != 0) SetWindowLongPtrW(hwnd_, GWL_EXSTYLE, ex & ~WS_EX_LAYERED);
+    } else {
+        if ((ex & WS_EX_LAYERED) == 0) SetWindowLongPtrW(hwnd_, GWL_EXSTYLE, ex | WS_EX_LAYERED);
+        SetLayeredWindowAttributes(hwnd_, 0, static_cast<BYTE>((pct * 255u) / 100u), LWA_ALPHA);
+    }
 }
 
 void AppWindow::SetDarkMode(bool dark) const {
@@ -91,6 +142,37 @@ void AppWindow::SetAlwaysOnTop(bool enabled) {
     }
 }
 
+void AppWindow::UpdateTrayTelemetry(double cpu_percent, const wchar_t* tip) {
+    tray_.UpdateLiveTelemetry(cpu_percent, tip);
+}
+
+void AppWindow::HideToTray() {
+    if (hwnd_ == nullptr) return;
+    hidden_to_tray_ = true;
+    ShowWindow(hwnd_, SW_HIDE);
+}
+
+void AppWindow::RestoreFromTray() {
+    if (hwnd_ == nullptr) return;
+    hidden_to_tray_ = false;
+    ShowWindow(hwnd_, IsIconic(hwnd_) ? SW_RESTORE : SW_SHOW);
+    SetForegroundWindow(hwnd_);
+}
+
+void AppWindow::CaptureGeometry(UserPrefs& out_prefs) const {
+    if (hwnd_ == nullptr) return;
+    WINDOWPLACEMENT wp{};
+    wp.length = sizeof(wp);
+    if (GetWindowPlacement(hwnd_, &wp)) {
+        out_prefs.has_window_rect = true;
+        out_prefs.win_x = wp.rcNormalPosition.left;
+        out_prefs.win_y = wp.rcNormalPosition.top;
+        out_prefs.win_w = wp.rcNormalPosition.right - wp.rcNormalPosition.left;
+        out_prefs.win_h = wp.rcNormalPosition.bottom - wp.rcNormalPosition.top;
+        out_prefs.win_maximized = (wp.showCmd == SW_SHOWMAXIMIZED);
+    }
+}
+
 bool AppWindow::ConsumePendingResize(uint32_t& out_width, uint32_t& out_height) {
     if (pending_width_ == 0 || pending_height_ == 0) return false;
     out_width = pending_width_;
@@ -100,10 +182,26 @@ bool AppWindow::ConsumePendingResize(uint32_t& out_width, uint32_t& out_height) 
     return true;
 }
 
-bool AppWindow::IsMinimized() const noexcept { return hwnd_ != nullptr && IsIconic(hwnd_) != FALSE; }
+bool AppWindow::ConsumePendingDpi(uint32_t& out_dpi) {
+    if (pending_dpi_ == 0) return false;
+    out_dpi = pending_dpi_;
+    pending_dpi_ = 0;
+    return true;
+}
+
+bool AppWindow::IsMinimized() const noexcept {
+    return hidden_to_tray_ || (hwnd_ != nullptr && IsIconic(hwnd_) != FALSE);
+}
+
 bool AppWindow::IsMaximized() const noexcept { return hwnd_ != nullptr && IsZoomed(hwnd_) != FALSE; }
 void AppWindow::ToggleMaximize() const { if (hwnd_ != nullptr) ShowWindow(hwnd_, IsMaximized() ? SW_RESTORE : SW_MAXIMIZE); }
-void AppWindow::Minimize() const { if (hwnd_ != nullptr) ShowWindow(hwnd_, SW_MINIMIZE); }
+
+void AppWindow::Minimize() {
+    if (hwnd_ == nullptr) return;
+    if (minimize_to_tray_) HideToTray();
+    else ShowWindow(hwnd_, SW_MINIMIZE);
+}
+
 void AppWindow::Close() const { if (hwnd_ != nullptr) PostMessageW(hwnd_, WM_CLOSE, 0, 0); }
 
 LRESULT CALLBACK AppWindow::StaticWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
@@ -120,9 +218,25 @@ LRESULT CALLBACK AppWindow::StaticWndProc(HWND hwnd, UINT msg, WPARAM wparam, LP
 
 LRESULT AppWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
     if (activate_msg_ != 0 && msg == activate_msg_) {
-        ShowWindow(hwnd, IsIconic(hwnd) ? SW_RESTORE : SW_SHOW);
-        SetForegroundWindow(hwnd);
+        RestoreFromTray();
         return 0;
+    }
+    if (taskbar_created_msg_ != 0 && msg == taskbar_created_msg_) {
+        tray_.RecreateAfterExplorerRestart();
+        return 0;
+    }
+    if (msg == kTrayCallbackMsg) {
+        if (lparam == WM_LBUTTONUP || lparam == WM_LBUTTONDBLCLK) RestoreFromTray();
+        else if (lparam == WM_RBUTTONUP) tray_.ShowContextMenu(hwnd, always_on_top_);
+        return 0;
+    }
+    if (msg == WM_COMMAND) {
+        switch (LOWORD(wparam)) {
+            case kTrayCmdRestore:   RestoreFromTray(); return 0;
+            case kTrayCmdTogglePin: SetAlwaysOnTop(!always_on_top_); return 0;
+            case kTrayCmdExit:      DestroyWindow(hwnd); return 0;
+            default: break;
+        }
     }
 
     if (ImGui_ImplWin32_WndProcHandler(hwnd, msg, wparam, lparam)) {
@@ -130,6 +244,25 @@ LRESULT AppWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpar
     }
 
     switch (msg) {
+        case WM_DPICHANGED: {
+            const uint32_t new_dpi = HIWORD(wparam);
+            if (new_dpi >= 72 && new_dpi <= 480) {
+                current_dpi_ = new_dpi;
+                pending_dpi_ = new_dpi;
+            }
+            const auto* suggested = reinterpret_cast<const RECT*>(lparam);
+            if (suggested != nullptr) {
+                SetWindowPos(
+                    hwnd, nullptr,
+                    suggested->left, suggested->top,
+                    suggested->right - suggested->left,
+                    suggested->bottom - suggested->top,
+                    SWP_NOZORDER | SWP_NOACTIVATE
+                );
+            }
+            return 0;
+        }
+
         case WM_NCCALCSIZE:
             if (wparam == TRUE) {
                 if (IsZoomed(hwnd)) {
@@ -137,9 +270,7 @@ LRESULT AppWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpar
                     HMONITOR mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
                     MONITORINFO mi{};
                     mi.cbSize = sizeof(mi);
-                    if (GetMonitorInfoW(mon, &mi)) {
-                        params->rgrc[0] = mi.rcWork;
-                    }
+                    if (GetMonitorInfoW(mon, &mi)) params->rgrc[0] = mi.rcWork;
                 }
                 return 0;
             }
@@ -165,30 +296,21 @@ LRESULT AppWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpar
         }
 
         case WM_SIZE:
+            if (wparam == SIZE_MINIMIZED && minimize_to_tray_) {
+                HideToTray();
+                return 0;
+            }
             if (wparam != SIZE_MINIMIZED) {
                 pending_width_ = LOWORD(lparam);
                 pending_height_ = HIWORD(lparam);
             }
             return 0;
 
-        case WM_SETFOCUS:
-            focused_ = true;
-            return 0;
-
-        case WM_KILLFOCUS:
-            focused_ = false;
-            return 0;
-
-        case WM_SYSCOMMAND:
-            if ((wparam & 0xfff0) == SC_KEYMENU) return 0;
-            break;
-
-        case WM_DESTROY:
-            PostQuitMessage(0);
-            return 0;
-
-        default:
-            break;
+        case WM_SETFOCUS: focused_ = true; return 0;
+        case WM_KILLFOCUS: focused_ = false; return 0;
+        case WM_SYSCOMMAND: if ((wparam & 0xfff0) == SC_KEYMENU) return 0; break;
+        case WM_DESTROY: tray_.Destroy(); PostQuitMessage(0); return 0;
+        default: break;
     }
 
     return DefWindowProcW(hwnd, msg, wparam, lparam);
@@ -198,7 +320,6 @@ LRESULT AppWindow::HandleNcHitTest(HWND hwnd, LPARAM lparam) const {
     POINT pt{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
     RECT rc{};
     GetWindowRect(hwnd, &rc);
-
     if (!IsMaximized()) {
         const bool l = pt.x >= rc.left && pt.x < rc.left + kResizeBorder;
         const bool r = pt.x < rc.right && pt.x >= rc.right - kResizeBorder;
@@ -213,7 +334,6 @@ LRESULT AppWindow::HandleNcHitTest(HWND hwnd, LPARAM lparam) const {
         if (t) return HTTOP;
         if (b) return HTBOTTOM;
     }
-
     const int rel_y = pt.y - rc.top;
     const int rel_x = pt.x - rc.left;
     const int width = rc.right - rc.left;

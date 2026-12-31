@@ -1,7 +1,11 @@
 #pragma once
+
 #include <cstdint>
 #include <string>
+#include <unordered_map>
+
 namespace taskbai {
+
 struct GpuLiveMetrics {
     bool available = false;
     std::string adapter_name;
@@ -19,7 +23,11 @@ struct GpuLiveMetrics {
     int32_t fan_percent = -1;
     std::string sensor_source;
     int32_t cpu_temp_c = -1;
+
+    std::unordered_map<uint32_t, double> per_pid_gpu_percent;
+    std::unordered_map<uint32_t, uint64_t> per_pid_vram_bytes;
 };
+
 class GpuMonitor {
 public:
     GpuMonitor();
@@ -27,8 +35,10 @@ public:
     GpuMonitor(const GpuMonitor&) = delete;
     GpuMonitor& operator=(const GpuMonitor&) = delete;
     GpuLiveMetrics Sample(bool include_sensors);
+
 private:
     struct Impl;
     Impl* impl_ = nullptr;
 };
+
 }  // namespace taskbai

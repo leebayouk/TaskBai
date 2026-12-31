@@ -143,6 +143,16 @@ bool ComputeSha256Hex(const std::vector<uint8_t>& data, std::string& out_hex) {
     return true;
 }
 
+std::wstring EscapePsSingleQuotes(const std::wstring& in) {
+    std::wstring out;
+    out.reserve(in.size());
+    for (wchar_t ch : in) {
+        out.push_back(ch);
+        if (ch == L'\'') out.push_back(L'\'');
+    }
+    return out;
+}
+
 bool LaunchSelfReplaceScript(const std::wstring& zip_path, const std::wstring& target_exe) {
     wchar_t temp_dir[MAX_PATH]{};
     if (GetTempPathW(MAX_PATH, temp_dir) == 0) return false;
@@ -158,13 +168,13 @@ bool LaunchSelfReplaceScript(const std::wstring& zip_path, const std::wstring& t
     ps << L"  if (-not (Get-Process -Id " << self_pid << L" -ErrorAction SilentlyContinue)) { break }\n";
     ps << L"  Start-Sleep -Milliseconds 250\n";
     ps << L"}\n";
-    ps << L"$extract = '" << work_dir << L"\\extracted'\n";
+    ps << L"$extract = '" << EscapePsSingleQuotes(work_dir) << L"\\extracted'\n";
     ps << L"if (Test-Path $extract) { Remove-Item -Recurse -Force $extract }\n";
-    ps << L"Expand-Archive -LiteralPath '" << zip_path << L"' -DestinationPath $extract -Force\n";
+    ps << L"Expand-Archive -LiteralPath '" << EscapePsSingleQuotes(zip_path) << L"' -DestinationPath $extract -Force\n";
     ps << L"$newExe = Get-ChildItem -Path $extract -Filter 'TaskBai.exe' -Recurse | Select-Object -First 1\n";
     ps << L"if ($null -eq $newExe) { exit 1 }\n";
-    ps << L"Copy-Item -LiteralPath $newExe.FullName -Destination '" << target_exe << L"' -Force\n";
-    ps << L"Start-Process -FilePath '" << target_exe << L"'\n";
+    ps << L"Copy-Item -LiteralPath $newExe.FullName -Destination '" << EscapePsSingleQuotes(target_exe) << L"' -Force\n";
+    ps << L"Start-Process -FilePath '" << EscapePsSingleQuotes(target_exe) << L"'\n";
     ps.close();
 
     std::wstring cmd = L"powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File \"" + script_path + L"\"";

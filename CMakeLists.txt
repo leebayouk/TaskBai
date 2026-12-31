@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-project(TaskBai VERSION 1.2.0 LANGUAGES CXX)
+project(TaskBai VERSION 1.3.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -72,6 +72,10 @@ add_executable(TaskBai WIN32
     src/app.cpp
     src/window.hpp
     src/window.cpp
+    src/tray_icon.hpp
+    src/tray_icon.cpp
+    src/prefs.hpp
+    src/prefs.cpp
     src/dx11_context.hpp
     src/dx11_context.cpp
     src/icon_cache.hpp
@@ -80,10 +84,14 @@ add_executable(TaskBai WIN32
     src/single_instance.cpp
     src/nt_snapshot.hpp
     src/nt_snapshot.cpp
+    src/net_etw.hpp
+    src/net_etw.cpp
     src/gpu_monitor.hpp
     src/gpu_monitor.cpp
     src/hardware_info.hpp
     src/hardware_info.cpp
+    src/services_manager.hpp
+    src/services_manager.cpp
     src/startup_manager.hpp
     src/startup_manager.cpp
     src/privileges.hpp
@@ -114,6 +122,8 @@ target_link_libraries(TaskBai PRIVATE
     dwmapi
     pdh
     powrprof
+    iphlpapi
+    version
     winhttp
     bcrypt
     ole32

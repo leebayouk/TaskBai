@@ -2,6 +2,7 @@
 #include "cmdline.hpp"
 #include "dx11_context.hpp"
 #include "nt_snapshot.hpp"
+#include "prefs.hpp"
 #include "privileges.hpp"
 #include "single_instance.hpp"
 #include "updater.hpp"
@@ -29,10 +30,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR cmd_line, int) {
     }
 
     const taskbai::PrivilegeStatus priv_status = taskbai::InitializeProcessPrivileges();
+    taskbai::UserPrefs prefs = taskbai::LoadUserPrefs();
     HANDLE wake_event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
 
     taskbai::AppWindow window;
-    if (!window.Create(instance, single_instance.ActivateMessageId(), launch_opts.start_minimized)) {
+    if (!window.Create(instance, single_instance.ActivateMessageId(), launch_opts.start_minimized, prefs)) {
         if (wake_event != nullptr) CloseHandle(wake_event);
         return 1;
     }
@@ -51,7 +53,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR cmd_line, int) {
 
     taskbai::AutoUpdater updater(wake_event);
 
-    taskbai::Application app(window, dx11, snapshot_engine, updater, priv_status, launch_opts, wake_event);
+    taskbai::Application app(window, dx11, snapshot_engine, updater, priv_status, launch_opts, prefs, wake_event);
     if (!app.InitializeImGui()) {
         snapshot_engine.Stop();
         dx11.Shutdown();

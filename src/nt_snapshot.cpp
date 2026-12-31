@@ -1,13 +1,21 @@
 #include "nt_snapshot.hpp"
+
 #include "hardware_info.hpp"
 #include "metrics.hpp"
+
+#include <winsock2.h>
 #include <windows.h>
+#include <iphlpapi.h>
+#include <netioapi.h>
+
 #include <algorithm>
 #include <chrono>
 #include <cstring>
-#include <unordered_set>
+#include <unordered_map>
+
 namespace taskbai {
 namespace {
+
 using NTSTATUS = LONG;
 constexpr NTSTATUS kStatusSuccess = 0x00000000L;
 constexpr NTSTATUS kStatusInfoLengthMismatch = static_cast<NTSTATUS>(0xC0000004L);
@@ -15,6 +23,7 @@ constexpr ULONG kSystemProcessInformation = 5;
 constexpr ULONG kSystemProcessorPerformanceInformation = 8;
 constexpr size_t kInitialProcBufferBytes = 512 * 1024;
 constexpr size_t kMaxProcBufferBytes = 64 * 1024 * 1024;
+
 struct NtUnicodeString { USHORT Length; USHORT MaximumLength; PWSTR Buffer; };
 struct NtSystemProcessInformation {
     ULONG NextEntryOffset; ULONG NumberOfThreads; LARGE_INTEGER WorkingSetPrivateSize; ULONG HardFaultCount;
@@ -27,7 +36,11 @@ struct NtSystemProcessInformation {
     LARGE_INTEGER ReadOperationCount; LARGE_INTEGER WriteOperationCount; LARGE_INTEGER OtherOperationCount;
     LARGE_INTEGER ReadTransferCount; LARGE_INTEGER WriteTransferCount; LARGE_INTEGER OtherTransferCount;
 };
-struct NtSystemProcessorPerformanceInformation { LARGE_INTEGER IdleTime; LARGE_INTEGER KernelTime; LARGE_INTEGER UserTime; LARGE_INTEGER DpcTime; LARGE_INTEGER InterruptTime; ULONG InterruptCount; };
+struct NtSystemProcessorPerformanceInformation {
+    LARGE_INTEGER IdleTime; LARGE_INTEGER KernelTime; LARGE_INTEGER UserTime;
+    LARGE_INTEGER DpcTime; LARGE_INTEGER InterruptTime; ULONG InterruptCount;
+};
+
 std::string WideToUtf8(const wchar_t* data, size_t n) {
     if (data == nullptr || n == 0) return {};
     const int needed = WideCharToMultiByte(CP_UTF8, 0, data, static_cast<int>(n), nullptr, 0, nullptr, nullptr);
@@ -36,19 +49,88 @@ std::string WideToUtf8(const wchar_t* data, size_t n) {
     WideCharToMultiByte(CP_UTF8, 0, data, static_cast<int>(n), out.data(), needed, nullptr, nullptr);
     return out;
 }
+
 BOOL CALLBACK EnumAppWindowsProc(HWND hwnd, LPARAM lparam) {
     if (!IsWindowVisible(hwnd)) return TRUE;
     if (GetWindow(hwnd, GW_OWNER) != nullptr) return TRUE;
     const LONG_PTR ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
     if ((ex & WS_EX_TOOLWINDOW) != 0) return TRUE;
-    if (GetWindowTextLengthW(hwnd) <= 0) return TRUE;
+    const int len = GetWindowTextLengthW(hwnd);
+    if (len <= 0) return TRUE;
+
     DWORD pid = 0;
     GetWindowThreadProcessId(hwnd, &pid);
-    if (pid != 0) {
-        auto* pids = reinterpret_cast<std::unordered_set<uint32_t>*>(lparam);
-        pids->insert(static_cast<uint32_t>(pid));
+    if (pid == 0) return TRUE;
+
+    auto* map = reinterpret_cast<std::unordered_map<uint32_t, std::string>*>(lparam);
+    if (map->find(static_cast<uint32_t>(pid)) == map->end()) {
+        std::wstring title(static_cast<size_t>(len) + 1, L'\0');
+        const int copied = GetWindowTextW(hwnd, title.data(), len + 1);
+        if (copied > 0) {
+            map->emplace(static_cast<uint32_t>(pid), WideToUtf8(title.data(), static_cast<size_t>(copied)));
+        }
     }
     return TRUE;
+}
+
+std::string QueryExeFileDescription(const std::wstring& exe_path) {
+    DWORD handle = 0;
+    const DWORD size = GetFileVersionInfoSizeW(exe_path.c_str(), &handle);
+    if (size == 0 || size > 2 * 1024 * 1024) return {};
+
+    std::vector<uint8_t> buf(size);
+    if (!GetFileVersionInfoW(exe_path.c_str(), 0, size, buf.data())) return {};
+
+    struct LangCodePage { WORD lang; WORD code_page; };
+    LangCodePage* trans = nullptr;
+    UINT trans_len = 0;
+    if (!VerQueryValueW(buf.data(), L"\\VarFileInfo\\Translation", reinterpret_cast<void**>(&trans), &trans_len) ||
+        trans == nullptr || trans_len < sizeof(LangCodePage)) {
+        return {};
+    }
+
+    wchar_t subblock[128]{};
+    swprintf_s(subblock, L"\\StringFileInfo\\%04x%04x\\FileDescription", trans[0].lang, trans[0].code_page);
+    wchar_t* desc = nullptr;
+    UINT desc_len = 0;
+    if (!VerQueryValueW(buf.data(), subblock, reinterpret_cast<void**>(&desc), &desc_len) ||
+        desc == nullptr || desc_len <= 1) {
+        return {};
+    }
+
+    size_t actual_len = desc_len;
+    while (actual_len > 0 && desc[actual_len - 1] == L'\0') --actual_len;
+    std::string utf8 = WideToUtf8(desc, actual_len);
+    while (!utf8.empty() && (utf8.front() == ' ' || utf8.front() == '\t')) utf8.erase(utf8.begin());
+    while (!utf8.empty() && (utf8.back() == ' ' || utf8.back() == '\t')) utf8.pop_back();
+    return utf8;
+}
+
+bool SampleNetworkTotals(uint64_t& out_in_bytes, uint64_t& out_out_bytes, uint32_t& out_active_count) {
+    PMIB_IF_TABLE2 table = nullptr;
+    if (GetIfTable2(&table) != NO_ERROR || table == nullptr) {
+        return false;
+    }
+
+    uint64_t total_in = 0;
+    uint64_t total_out = 0;
+    uint32_t active = 0;
+
+    for (ULONG i = 0; i < table->NumEntries; ++i) {
+        const MIB_IF_ROW2& row = table->Table[i];
+        if (row.OperStatus != IfOperStatusUp) continue;
+        if (row.Type == IF_TYPE_SOFTWARE_LOOPBACK || row.Type == IF_TYPE_TUNNEL) continue;
+        if (!row.InterfaceAndOperStatusFlags.HardwareInterface) continue;
+        total_in += row.InOctets;
+        total_out += row.OutOctets;
+        ++active;
+    }
+
+    FreeMibTable(table);
+    out_in_bytes = total_in;
+    out_out_bytes = total_out;
+    out_active_count = active;
+    return true;
 }
 
 void PushHistorySample(std::vector<float>& history, float value) {
@@ -56,35 +138,50 @@ void PushHistorySample(std::vector<float>& history, float value) {
     std::rotate(history.begin(), history.begin() + 1, history.end());
     history.back() = value;
 }
+
 }  // namespace
 
 SnapshotEngine::SnapshotEngine() {
     HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
-    if (ntdll != nullptr) nt_query_system_info_ = reinterpret_cast<NtQuerySystemInformationFn>(GetProcAddress(ntdll, "NtQuerySystemInformation"));
-    SYSTEM_INFO si{}; GetSystemInfo(&si);
+    if (ntdll != nullptr) {
+        nt_query_system_info_ = reinterpret_cast<NtQuerySystemInformationFn>(GetProcAddress(ntdll, "NtQuerySystemInformation"));
+    }
+    SYSTEM_INFO si{};
+    GetSystemInfo(&si);
     logical_cpu_count_ = si.dwNumberOfProcessors > 0 ? si.dwNumberOfProcessors : 1;
     LARGE_INTEGER freq{};
     if (QueryPerformanceFrequency(&freq) && freq.QuadPart > 0) qpc_freq_ = static_cast<uint64_t>(freq.QuadPart);
+
     proc_buffer_.resize(kInitialProcBufferBytes);
-    cpu_history_.assign(kHistoryLength, 0.0f); ram_history_.assign(kHistoryLength, 0.0f);
-    gpu_history_.assign(kHistoryLength, 0.0f); vram_history_.assign(kHistoryLength, 0.0f);
+    cpu_history_.assign(kHistoryLength, 0.0f);
+    ram_history_.assign(kHistoryLength, 0.0f);
+    gpu_history_.assign(kHistoryLength, 0.0f);
+    vram_history_.assign(kHistoryLength, 0.0f);
+    net_history_mbps_.assign(kHistoryLength, 0.0f);
+    disk_history_mbps_.assign(kHistoryLength, 0.0f);
 }
+
 SnapshotEngine::~SnapshotEngine() { Stop(); }
+
 bool SnapshotEngine::Start(uint32_t interval_ms, void* notify_event_handle) {
     if (nt_query_system_info_ == nullptr) return false;
     if (running_.exchange(true)) return true;
     notify_event_ = notify_event_handle;
     interval_ms_.store(std::clamp(interval_ms, 250u, 10000u));
+    net_etw_.Start();
     worker_ = std::thread(&SnapshotEngine::WorkerLoop, this);
     return true;
 }
+
 void SnapshotEngine::Stop() {
     if (!running_.exchange(false)) return;
     { std::lock_guard<std::mutex> lock(wake_mutex_); refresh_requested_ = true; }
     wake_cv_.notify_all();
     if (worker_.joinable()) worker_.join();
+    net_etw_.Stop();
     gpu_monitor_.reset();
 }
+
 void SnapshotEngine::SetIntervalMs(uint32_t interval_ms) { interval_ms_.store(std::clamp(interval_ms, 250u, 10000u)); wake_cv_.notify_all(); }
 void SnapshotEngine::SetPaused(bool paused) { paused_.store(paused); if (!paused) RequestImmediateRefresh(); }
 void SnapshotEngine::SetWindowMinimized(bool minimized) { const bool prev = minimized_.exchange(minimized); if (prev && !minimized) RequestImmediateRefresh(); }
@@ -95,11 +192,40 @@ void SnapshotEngine::SetGpuPollingScope(bool poll_gpu, bool poll_sensors) {
 void SnapshotEngine::RequestImmediateRefresh() { { std::lock_guard<std::mutex> lock(wake_mutex_); refresh_requested_ = true; } wake_cv_.notify_all(); }
 std::shared_ptr<const SystemSnapshot> SnapshotEngine::LatestSnapshot() const { std::lock_guard<std::mutex> lock(snapshot_mutex_); return latest_snapshot_; }
 
+std::string SnapshotEngine::ResolveFileDescription(uint32_t pid, int64_t create_time, int& budget) {
+    if (pid == 0 || pid == 4) return {};
+    auto it = desc_cache_.find(pid);
+    if (it != desc_cache_.end() && it->second.create_time == create_time) {
+        return it->second.description;
+    }
+    if (budget <= 0) return {};
+    --budget;
+
+    if (desc_cache_.size() > 1024) desc_cache_.clear();
+
+    std::string desc;
+    HANDLE proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (proc != nullptr) {
+        std::wstring path_buf(1024, L'\0');
+        DWORD len = static_cast<DWORD>(path_buf.size());
+        if (QueryFullProcessImageNameW(proc, 0, path_buf.data(), &len) && len > 0) {
+            path_buf.resize(len);
+            desc = QueryExeFileDescription(path_buf);
+        }
+        CloseHandle(proc);
+    }
+
+    desc_cache_[pid] = CachedDesc{create_time, desc};
+    return desc;
+}
+
 void SnapshotEngine::WorkerLoop() {
     CollectOnce();
     while (running_.load()) {
         std::unique_lock<std::mutex> lock(wake_mutex_);
-        wake_cv_.wait_for(lock, std::chrono::milliseconds(interval_ms_.load()), [this]() { return !running_.load() || refresh_requested_; });
+        wake_cv_.wait_for(lock, std::chrono::milliseconds(interval_ms_.load()), [this]() {
+            return !running_.load() || refresh_requested_;
+        });
         refresh_requested_ = false;
         lock.unlock();
         if (!running_.load()) break;
@@ -108,16 +234,20 @@ void SnapshotEngine::WorkerLoop() {
 }
 
 void SnapshotEngine::CollectOnce() {
-    LARGE_INTEGER now_qpc{}; QueryPerformanceCounter(&now_qpc);
+    LARGE_INTEGER now_qpc{};
+    QueryPerformanceCounter(&now_qpc);
     const uint64_t current_qpc = static_cast<uint64_t>(now_qpc.QuadPart);
     double elapsed_sec = (prev_qpc_ != 0 && current_qpc > prev_qpc_ && qpc_freq_ > 0)
-        ? (static_cast<double>(current_qpc - prev_qpc_) / static_cast<double>(qpc_freq_)) : 0.0;
+        ? (static_cast<double>(current_qpc - prev_qpc_) / static_cast<double>(qpc_freq_))
+        : 0.0;
     prev_qpc_ = current_qpc;
 
     auto snap = std::make_shared<SystemSnapshot>();
     snap->sequence = ++sequence_;
 
-    MEMORYSTATUSEX mem{}; mem.dwLength = sizeof(mem);
+    // 1. Memory
+    MEMORYSTATUSEX mem{};
+    mem.dwLength = sizeof(mem);
     if (GlobalMemoryStatusEx(&mem)) {
         snap->memory.total_phys_bytes = mem.ullTotalPhys;
         snap->memory.avail_phys_bytes = mem.ullAvailPhys;
@@ -129,6 +259,23 @@ void SnapshotEngine::CollectOnce() {
             : static_cast<double>(mem.dwMemoryLoad);
     }
 
+    // 2. Network throughput via GetIfTable2
+    uint64_t net_in = 0, net_out = 0;
+    uint32_t net_adapters = 0;
+    if (SampleNetworkTotals(net_in, net_out, net_adapters)) {
+        snap->network.active_adapters = net_adapters;
+        if (has_prev_net_ && elapsed_sec > 0.0) {
+            const uint64_t in_d = net_in >= prev_net_in_ ? (net_in - prev_net_in_) : 0;
+            const uint64_t out_d = net_out >= prev_net_out_ ? (net_out - prev_net_out_) : 0;
+            snap->network.recv_bps = ComputeBytesPerSec(in_d, elapsed_sec);
+            snap->network.sent_bps = ComputeBytesPerSec(out_d, elapsed_sec);
+        }
+        prev_net_in_ = net_in;
+        prev_net_out_ = net_out;
+        has_prev_net_ = true;
+    }
+
+    // 3. Per-core CPU
     uint64_t total_system_time_delta = 0;
     std::vector<NtSystemProcessorPerformanceInformation> core_info(logical_cpu_count_);
     ULONG core_ret_len = 0;
@@ -150,13 +297,15 @@ void SnapshotEngine::CollectOnce() {
                 const uint64_t ud = user >= prev_cores_[i].user_time ? (user - prev_cores_[i].user_time) : 0;
                 total_system_time_delta += (kd + ud);
                 const double pct = ComputeCoreCpuPercent(id, kd, ud);
-                snap->core_cpu_percent[i] = pct; sum_core_pct += pct;
+                snap->core_cpu_percent[i] = pct;
+                sum_core_pct += pct;
             }
             prev_cores_[i] = PrevCoreSample{idle, kernel, user};
         }
         if (has_prev && returned_cores > 0) snap->total_cpu_percent = sum_core_pct / static_cast<double>(returned_cores);
     }
 
+    // 4. Tab-scoped GPU + Thermal Zone + CPU clock
     const bool want_gpu = poll_gpu_.load(), want_sensors = poll_sensors_.load();
     if (want_gpu || want_sensors) {
         if (!gpu_monitor_) gpu_monitor_ = std::make_unique<GpuMonitor>();
@@ -166,7 +315,9 @@ void SnapshotEngine::CollectOnce() {
     snap->gpu = last_gpu_;
     snap->cpu_temp_c = last_gpu_.cpu_temp_c;
 
-    ULONG ret_len = 0; NTSTATUS proc_status = kStatusInfoLengthMismatch;
+    // 5. Process list
+    ULONG ret_len = 0;
+    NTSTATUS proc_status = kStatusInfoLengthMismatch;
     for (int attempt = 0; attempt < 6; ++attempt) {
         proc_status = nt_query_system_info_(kSystemProcessInformation, proc_buffer_.data(), static_cast<ULONG>(proc_buffer_.size()), &ret_len);
         if (proc_status != kStatusInfoLengthMismatch) break;
@@ -175,26 +326,55 @@ void SnapshotEngine::CollectOnce() {
         proc_buffer_.resize(next_size);
     }
 
-    std::unordered_set<uint32_t> app_pids;
-    EnumWindows(&EnumAppWindowsProc, reinterpret_cast<LPARAM>(&app_pids));
+    std::unordered_map<uint32_t, std::string> app_windows;
+    EnumWindows(&EnumAppWindowsProc, reinterpret_cast<LPARAM>(&app_windows));
+
+    const auto pid_net_bytes = net_etw_.DrainBytes();
+    snap->etw_net_active = net_etw_.IsActive();
     std::unordered_map<uint32_t, PrevProcSample> next_prev_procs;
+    int desc_budget = 16;  // Resolve up to 16 new FileDescriptions per snapshot so startup stays instant
+
     if (proc_status == kStatusSuccess && proc_buffer_.size() >= sizeof(NtSystemProcessInformation)) {
         size_t offset = 0, visited = 0;
         while (visited < 16384 && offset + sizeof(NtSystemProcessInformation) <= proc_buffer_.size()) {
             const auto* spi = reinterpret_cast<const NtSystemProcessInformation*>(proc_buffer_.data() + offset);
             ++visited;
+
             ProcessEntry entry{};
             entry.pid = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(spi->UniqueProcessId));
-            entry.is_app = (entry.pid != 0 && app_pids.count(entry.pid) > 0);
             entry.parent_pid = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(spi->InheritedFromUniqueProcessId));
-            entry.session_id = spi->SessionId; entry.thread_count = spi->NumberOfThreads;
-            entry.handle_count = spi->HandleCount; entry.base_priority = spi->BasePriority; entry.create_time = spi->CreateTime.QuadPart;
+            entry.session_id = spi->SessionId;
+            entry.thread_count = spi->NumberOfThreads;
+            entry.handle_count = spi->HandleCount;
+            entry.base_priority = spi->BasePriority;
+            entry.create_time = spi->CreateTime.QuadPart;
+
             if (entry.pid == 0) entry.name = "System Idle Process";
             else if (spi->ImageName.Buffer != nullptr && spi->ImageName.Length > 0) entry.name = WideToUtf8(spi->ImageName.Buffer, spi->ImageName.Length / sizeof(wchar_t));
             else entry.name = "System";
+
+            auto win_it = app_windows.find(entry.pid);
+            if (entry.pid != 0 && win_it != app_windows.end()) {
+                entry.is_app = true;
+                entry.display_name = win_it->second;
+            } else {
+                const std::string desc = ResolveFileDescription(entry.pid, entry.create_time, desc_budget);
+                entry.display_name = !desc.empty() ? desc : entry.name;
+            }
+
             entry.working_set_bytes = static_cast<uint64_t>(spi->WorkingSetSize);
+            if (auto git = snap->gpu.per_pid_gpu_percent.find(entry.pid); git != snap->gpu.per_pid_gpu_percent.end()) {
+                entry.gpu_percent = git->second;
+            }
+            if (auto vit = snap->gpu.per_pid_vram_bytes.find(entry.pid); vit != snap->gpu.per_pid_vram_bytes.end()) {
+                entry.gpu_vram_bytes = vit->second;
+            }
+            if (auto nit = pid_net_bytes.find(entry.pid); nit != pid_net_bytes.end()) {
+                entry.net_bps = ComputeBytesPerSec(nit->second, elapsed_sec);
+            }
             entry.private_bytes = static_cast<uint64_t>(spi->PrivatePageCount);
             entry.pagefile_bytes = static_cast<uint64_t>(spi->PagefileUsage);
+
             const uint64_t proc_cpu = static_cast<uint64_t>(spi->KernelTime.QuadPart) + static_cast<uint64_t>(spi->UserTime.QuadPart);
             const uint64_t rb = static_cast<uint64_t>(spi->ReadTransferCount.QuadPart);
             const uint64_t wb = static_cast<uint64_t>(spi->WriteTransferCount.QuadPart);
@@ -206,10 +386,15 @@ void SnapshotEngine::CollectOnce() {
                 if (entry.pid != 0) entry.cpu_percent = ComputeProcessCpuPercent(cd, total_system_time_delta);
                 entry.io_read_bps = ComputeBytesPerSec(rd, elapsed_sec);
                 entry.io_write_bps = ComputeBytesPerSec(wd, elapsed_sec);
+                snap->total_disk_read_bps += entry.io_read_bps;
+                snap->total_disk_write_bps += entry.io_write_bps;
             }
+
             next_prev_procs.emplace(entry.pid, PrevProcSample{entry.create_time, proc_cpu, rb, wb});
-            snap->total_threads += entry.thread_count; snap->total_handles += entry.handle_count;
+            snap->total_threads += entry.thread_count;
+            snap->total_handles += entry.handle_count;
             snap->processes.push_back(std::move(entry));
+
             if (spi->NextEntryOffset == 0 || spi->NextEntryOffset > proc_buffer_.size() - offset) break;
             offset += spi->NextEntryOffset;
         }
@@ -217,6 +402,7 @@ void SnapshotEngine::CollectOnce() {
 
     prev_procs_ = std::move(next_prev_procs);
     snap->total_processes = static_cast<uint32_t>(snap->processes.size());
+
     PushHistorySample(cpu_history_, static_cast<float>(snap->total_cpu_percent));
     PushHistorySample(ram_history_, static_cast<float>(snap->memory.memory_load_percent));
     PushHistorySample(gpu_history_, static_cast<float>(snap->gpu.utilization_percent));
@@ -224,8 +410,20 @@ void SnapshotEngine::CollectOnce() {
         ? static_cast<float>(std::clamp((static_cast<double>(snap->gpu.vram_used_bytes) / static_cast<double>(snap->gpu.vram_dedicated_bytes)) * 100.0, 0.0, 100.0))
         : 0.0f;
     PushHistorySample(vram_history_, vram_pct);
-    snap->cpu_history = cpu_history_; snap->ram_history = ram_history_; snap->gpu_history = gpu_history_; snap->vram_history = vram_history_;
+    const float net_mbps = static_cast<float>(((snap->network.recv_bps + snap->network.sent_bps) * 8.0) / 1000000.0);
+    PushHistorySample(net_history_mbps_, net_mbps);
+    const float disk_mbps = static_cast<float>((snap->total_disk_read_bps + snap->total_disk_write_bps) / (1024.0 * 1024.0));
+    PushHistorySample(disk_history_mbps_, disk_mbps);
+
+    snap->cpu_history = cpu_history_;
+    snap->ram_history = ram_history_;
+    snap->gpu_history = gpu_history_;
+    snap->vram_history = vram_history_;
+    snap->net_history_mbps = net_history_mbps_;
+    snap->disk_history_mbps = disk_history_mbps_;
+
     { std::lock_guard<std::mutex> lock(snapshot_mutex_); latest_snapshot_ = std::move(snap); }
     if (notify_event_ != nullptr) SetEvent(static_cast<HANDLE>(notify_event_));
 }
+
 }  // namespace taskbai

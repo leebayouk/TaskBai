@@ -56,8 +56,11 @@ struct GpuMonitor::Impl {
     uint64_t shared_vram = 0;
     PDH_HQUERY pdh_query = nullptr;
     PDH_HCOUNTER gpu_counter = nullptr;
+    PDH_HCOUNTER vram_proc_counter = nullptr;
     PDH_HCOUNTER thermal_counter = nullptr;
     bool pdh_primed = false;
+    uint32_t pdh_fail_count = 0;
+    uint32_t sample_count = 0;
 
     HMODULE adl_dll = nullptr;
     bool adl_ready = false;
@@ -99,15 +102,30 @@ struct GpuMonitor::Impl {
         }
     }
 
+    void ResetPdh() {
+        if (pdh_query != nullptr) {
+            PdhCloseQuery(pdh_query);
+            pdh_query = nullptr;
+            gpu_counter = nullptr;
+            vram_proc_counter = nullptr;
+            thermal_counter = nullptr;
+            pdh_primed = false;
+        }
+        InitPdh();
+    }
+
     void InitPdh() {
         if (PdhOpenQueryW(nullptr, 0, &pdh_query) != ERROR_SUCCESS) { pdh_query = nullptr; return; }
         if (PdhAddEnglishCounterW(pdh_query, L"\\GPU Engine(*)\\Utilization Percentage", 0, &gpu_counter) != ERROR_SUCCESS) {
             gpu_counter = nullptr;
         }
+        if (PdhAddEnglishCounterW(pdh_query, L"\\GPU Process Memory(*)\\Dedicated Usage", 0, &vram_proc_counter) != ERROR_SUCCESS) {
+            vram_proc_counter = nullptr;
+        }
         if (PdhAddEnglishCounterW(pdh_query, L"\\Thermal Zone Information(*)\\Temperature", 0, &thermal_counter) != ERROR_SUCCESS) {
             thermal_counter = nullptr;
         }
-        if (gpu_counter == nullptr && thermal_counter == nullptr) {
+        if (gpu_counter == nullptr && vram_proc_counter == nullptr && thermal_counter == nullptr) {
             PdhCloseQuery(pdh_query); pdh_query = nullptr; return;
         }
         PdhCollectQueryData(pdh_query);
@@ -183,7 +201,18 @@ GpuLiveMetrics GpuMonitor::Sample(bool include_sensors) {
         out.shared_used_bytes = nonlocal_mem.CurrentUsage;
     }
 
-    if (impl_->pdh_query != nullptr && PdhCollectQueryData(impl_->pdh_query) == ERROR_SUCCESS && impl_->pdh_primed) {
+    ++impl_->sample_count;
+    if (impl_->pdh_query == nullptr && (impl_->sample_count % 15 == 0)) {
+        impl_->InitPdh();
+    }
+    const PDH_STATUS collect_st = (impl_->pdh_query != nullptr) ? PdhCollectQueryData(impl_->pdh_query) : PDH_INVALID_HANDLE;
+    if (collect_st != ERROR_SUCCESS) {
+        if (++impl_->pdh_fail_count >= 3) {
+            impl_->pdh_fail_count = 0;
+            impl_->ResetPdh();
+        }
+    } else if (impl_->pdh_primed) {
+        impl_->pdh_fail_count = 0;
         if (impl_->thermal_counter != nullptr) {
             DWORD tbuf_size = 0, titem_count = 0;
             PDH_STATUS tst = PdhGetFormattedCounterArrayW(impl_->thermal_counter, PDH_FMT_DOUBLE, &tbuf_size, &titem_count, nullptr);
@@ -219,6 +248,25 @@ GpuLiveMetrics GpuMonitor::Sample(bool include_sensors) {
                 out.utilization_percent = std::clamp(std::max(eng_3d, eng_max), 0.0, 100.0);
             }
         }
+        }
+        if (impl_->vram_proc_counter != nullptr) {
+            DWORD vbuf_size = 0, vitem_count = 0;
+            PDH_STATUS vst = PdhGetFormattedCounterArrayW(impl_->vram_proc_counter, PDH_FMT_LARGE, &vbuf_size, &vitem_count, nullptr);
+            if (vst == static_cast<PDH_STATUS>(PDH_MORE_DATA) && vbuf_size > 0 && vbuf_size < 16 * 1024 * 1024) {
+                std::vector<uint8_t> vbuf(vbuf_size);
+                auto* vitems = reinterpret_cast<PDH_FMT_COUNTERVALUE_ITEM_W*>(vbuf.data());
+                if (PdhGetFormattedCounterArrayW(impl_->vram_proc_counter, PDH_FMT_LARGE, &vbuf_size, &vitem_count, vitems) == ERROR_SUCCESS) {
+                    for (DWORD i = 0; i < vitem_count; ++i) {
+                        if (vitems[i].FmtValue.CStatus != ERROR_SUCCESS || vitems[i].szName == nullptr) continue;
+                        const LONGLONG bytes = vitems[i].FmtValue.largeValue;
+                        if (bytes <= 0) continue;
+                        uint32_t pid = 0;
+                        if (ParsePdhInstancePid(vitems[i].szName, pid) && pid != 0) {
+                            out.per_pid_vram_bytes[pid] += static_cast<uint64_t>(bytes);
+                        }
+                    }
+                }
+            }
         }
     }
 

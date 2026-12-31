@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 namespace taskbai {
 inline constexpr uint32_t kPriorityIdle = 0x00000040;
@@ -27,4 +28,5 @@ uint64_t SanitizeAffinityMask(uint64_t requested_mask, uint64_t system_mask);
 std::string FormatAffinityMaskHex(uint64_t mask);
 std::vector<uint32_t> CollectProcessTreePids(const std::vector<ProcessNodeRef>& nodes, uint32_t root_pid);
 std::vector<TreeDisplayRow> BuildProcessTreeRows(const std::vector<ProcessNodeRef>& nodes);
+std::string NormalizeAppGroupKey(std::string_view display_name, std::string_view exe_name);
 }  // namespace taskbai

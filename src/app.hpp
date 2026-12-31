@@ -6,9 +6,11 @@
 #include "icon_cache.hpp"
 #include "ifeo.hpp"
 #include "nt_snapshot.hpp"
+#include "prefs.hpp"
 #include "privileges.hpp"
 #include "process_control.hpp"
 #include "process_utils.hpp"
+#include "services_manager.hpp"
 #include "startup_manager.hpp"
 #include "theme.hpp"
 #include "updater.hpp"
@@ -17,6 +19,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace taskbai {
@@ -25,6 +28,7 @@ enum class ActiveTab {
     Processes = 0,
     Performance,
     Hardware,
+    Services,
     Startup,
     Settings
 };
@@ -37,15 +41,16 @@ enum class ProcessFilterMode {
 
 enum class ProcessSortColumn {
     Name = 0,
-    Type,
-    Pid,
     Cpu,
     WorkingSet,
+    Disk,
+    Network,
+    Gpu,
+    Pid,
+    GpuVram,
     PrivateBytes,
     Threads,
-    Handles,
-    IoRead,
-    IoWrite
+    Handles
 };
 
 class Application {
@@ -57,6 +62,7 @@ public:
         AutoUpdater& updater,
         const PrivilegeStatus& priv_status,
         const LaunchOptions& launch_opts,
+        UserPrefs& prefs,
         void* wake_event_handle
     );
     ~Application();
@@ -70,8 +76,34 @@ public:
     int Run();
 
 private:
+    struct DisplayRow {
+        enum class Kind { GroupHeader, AppCluster, Process };
+        Kind kind = Kind::Process;
+        bool is_apps_group = false;
+        uint32_t group_count = 0;
+        size_t proc_index = 0;
+        uint32_t depth = 0;
+
+        // Populated for AppCluster (summed multi-instance parent row)
+        std::string cluster_key;
+        std::string cluster_label;
+        double sum_cpu = 0.0;
+        uint64_t sum_mem = 0;
+        double sum_disk_bps = 0.0;
+        double sum_net_bps = 0.0;
+        double sum_gpu = 0.0;
+        uint64_t sum_vram = 0;
+        uint64_t sum_private = 0;
+        uint32_t sum_threads = 0;
+        uint32_t sum_handles = 0;
+        std::vector<uint32_t> member_pids;
+    };
+
     void SetTheme(ThemeMode mode, bool persist);
+    void ApplyUiTweaks();
+    void RebuildFontsForDpi(uint32_t dpi);
     void SyncPollingScope();
+    void HandleKeyboardShortcuts(const SystemSnapshot* snap);
     bool UpdateSmoothMeters(const SystemSnapshot* snap);
     void RenderFrame();
     void DrawTitleBar(const SystemSnapshot* snap);
@@ -79,9 +111,11 @@ private:
     void DrawProcessesTab(const SystemSnapshot* snap);
     void DrawPerformanceTab(const SystemSnapshot* snap);
     void DrawHardwareTab(const SystemSnapshot* snap);
+    void DrawServicesTab();
     void DrawStartupTab();
     void DrawSettingsTab();
     void DrawAffinityModal();
+    void DrawRunTaskModal();
     void RebuildDisplayRows(const SystemSnapshot& snap);
     void SetStatusBanner(const ActionResult& res);
     void OpenAffinityDialog(uint32_t pid, const std::string& name);
@@ -93,6 +127,7 @@ private:
     AutoUpdater& updater_;
     PrivilegeStatus priv_status_;
     LaunchOptions launch_opts_;
+    UserPrefs& prefs_;
     void* wake_event_ = nullptr;
 
     IconCache icon_cache_;
@@ -109,6 +144,12 @@ private:
     bool hardware_loaded_ = false;
     HardwareProfile hardware_profile_{};
 
+    bool services_loaded_ = false;
+    std::vector<ServiceEntry> service_items_;
+    char service_filter_buf_[128]{};
+    std::string service_message_;
+    bool service_ok_ = true;
+
     bool startup_loaded_ = false;
     std::vector<StartupItem> startup_items_;
     std::string startup_message_;
@@ -118,19 +159,24 @@ private:
     bool occluded_ = false;
     ActiveTab active_tab_ = ActiveTab::Processes;
     bool tree_view_ = false;
+    bool apps_expanded_ = true;
+    bool bg_expanded_ = true;
+    bool focus_search_next_ = false;
     ProcessFilterMode process_filter_ = ProcessFilterMode::All;
+    std::unordered_set<std::string> expanded_clusters_;
 
     char filter_buf_[128]{};
     uint32_t selected_pid_ = 0;
     bool has_selection_ = false;
 
-    ProcessSortColumn sort_column_ = ProcessSortColumn::Cpu;
-    bool sort_ascending_ = false;
+    ProcessSortColumn sort_column_ = ProcessSortColumn::Name;
+    bool sort_ascending_ = true;
     uint64_t cached_sequence_ = 0;
+    uint64_t last_tray_sequence_ = 0;
     bool rows_dirty_ = true;
     uint32_t app_count_ = 0;
     uint32_t bg_count_ = 0;
-    std::vector<TreeDisplayRow> display_rows_;
+    std::vector<DisplayRow> display_rows_;
 
     std::string status_message_;
     bool status_ok_ = true;
@@ -143,6 +189,10 @@ private:
     std::string affinity_proc_name_;
     uint64_t affinity_proc_mask_ = 0;
     uint64_t affinity_sys_mask_ = 0;
+
+    bool open_run_task_popup_ = false;
+    char run_cmd_buf_[260]{};
+    bool run_as_admin_ = false;
 };
 
 }  // namespace taskbai

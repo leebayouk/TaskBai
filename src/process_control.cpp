@@ -185,4 +185,46 @@ ActionResult RestartTargetProcess(uint32_t pid) {
     char m[128]{}; std::snprintf(m, sizeof(m), "Restarted process (new PID %lu).", static_cast<unsigned long>(pi.dwProcessId));
     return {true, m};
 }
+ActionResult RunNewTask(const std::string& command_utf8, bool run_as_admin) {
+    if (command_utf8.empty()) return {false, "Enter an executable name or command."};
+    const int needed = MultiByteToWideChar(CP_UTF8, 0, command_utf8.data(), static_cast<int>(command_utf8.size()), nullptr, 0);
+    if (needed <= 0) return {false, "Invalid command string."};
+    std::wstring cmd(static_cast<size_t>(needed), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, command_utf8.data(), static_cast<int>(command_utf8.size()), cmd.data(), needed);
+
+    // Split executable and arguments cleanly
+    std::wstring file, params;
+    size_t i = 0;
+    while (i < cmd.size() && cmd[i] == L' ') ++i;
+    if (i < cmd.size() && cmd[i] == L'"') {
+        const size_t close = cmd.find(L'"', i + 1);
+        if (close != std::wstring::npos) {
+            file = cmd.substr(i + 1, close - i - 1);
+            if (close + 1 < cmd.size()) params = cmd.substr(close + 1);
+        } else {
+            file = cmd.substr(i + 1);
+        }
+    } else {
+        const size_t sp = cmd.find(L' ', i);
+        if (sp != std::wstring::npos) {
+            file = cmd.substr(i, sp - i);
+            params = cmd.substr(sp + 1);
+        } else {
+            file = cmd.substr(i);
+        }
+    }
+
+    SHELLEXECUTEINFOW sei{};
+    sei.cbSize = sizeof(sei);
+    sei.lpVerb = run_as_admin ? L"runas" : L"open";
+    sei.lpFile = file.c_str();
+    sei.lpParameters = params.empty() ? nullptr : params.c_str();
+    sei.nShow = SW_SHOWNORMAL;
+
+    if (!ShellExecuteExW(&sei)) {
+        return {false, FormatWin32Error("Run task", GetLastError())};
+    }
+    return {true, "Started task: " + command_utf8};
+}
+
 }  // namespace taskbai

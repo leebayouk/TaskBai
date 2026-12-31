@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+
 namespace taskbai {
 namespace {
 char ToLowerChar(char c) { return (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c; }
@@ -34,9 +35,9 @@ std::string FormatBytes(uint64_t bytes) {
     while (value >= 1024.0 && unit < 4) { value /= 1024.0; ++unit; }
     char buf[64]{};
     if (unit == 0) std::snprintf(buf, sizeof(buf), "%llu B", static_cast<unsigned long long>(bytes));
-    else if (value >= 100.0) std::snprintf(buf, sizeof(buf), "%.0f %s", value, kUnits[unit]);
+    else if (value >= 100.0) std::snprintf(buf, sizeof(buf), "%.1f %s", value, kUnits[unit]);
     else if (value >= 10.0) std::snprintf(buf, sizeof(buf), "%.1f %s", value, kUnits[unit]);
-    else std::snprintf(buf, sizeof(buf), "%.2f %s", value, kUnits[unit]);
+    else std::snprintf(buf, sizeof(buf), "%.1f %s", value, kUnits[unit]);
     return std::string(buf);
 }
 
@@ -52,6 +53,27 @@ std::string FormatBytesPerSec(double bytes_per_sec) {
     return std::string(buf);
 }
 
+std::string FormatDiskMbPerSec(double bytes_per_sec) {
+    if (!std::isfinite(bytes_per_sec) || bytes_per_sec < 52428.8) {  // < 0.05 MB/s
+        return "0 MB/s";
+    }
+    const double mbps = bytes_per_sec / (1024.0 * 1024.0);
+    char buf[32]{};
+    std::snprintf(buf, sizeof(buf), "%.1f MB/s", mbps);
+    return std::string(buf);
+}
+
+std::string FormatNetworkMbps(double bytes_per_sec) {
+    if (!std::isfinite(bytes_per_sec) || bytes_per_sec < 6250.0) {  // < 0.05 Mbps
+        return "0 Mbps";
+    }
+    const double mbps = (bytes_per_sec * 8.0) / 1000000.0;
+    char buf[32]{};
+    if (mbps >= 100.0) std::snprintf(buf, sizeof(buf), "%.0f Mbps", mbps);
+    else std::snprintf(buf, sizeof(buf), "%.1f Mbps", mbps);
+    return std::string(buf);
+}
+
 bool ContainsIgnoreCaseAscii(std::string_view haystack, std::string_view needle) {
     if (needle.empty()) return true;
     if (needle.size() > haystack.size()) return false;
@@ -64,15 +86,30 @@ bool ContainsIgnoreCaseAscii(std::string_view haystack, std::string_view needle)
     }
     return false;
 }
+
 int32_t KelvinToCelsius(double kelvin) {
-    if (!std::isfinite(kelvin) || kelvin < 200.0 || kelvin > 420.0) {
-        return -1;
-    }
+    if (!std::isfinite(kelvin) || kelvin < 200.0 || kelvin > 420.0) return -1;
     const double c = kelvin - 273.15;
-    if (c < 0.0 || c > 130.0) {
-        return -1;
-    }
+    if (c < 0.0 || c > 130.0) return -1;
     return static_cast<int32_t>(std::lround(c));
+}
+
+bool ParsePdhInstancePid(std::wstring_view instance_name, uint32_t& out_pid) {
+    // Matches Windows PDH GPU instance names like "pid_1234_luid_0x00000000_0x0000d123_phys_0_eng_0_engtype_3D"
+    const size_t pos = instance_name.find(L"pid_");
+    if (pos == std::wstring_view::npos) return false;
+    size_t i = pos + 4;
+    if (i >= instance_name.size() || instance_name[i] < L'0' || instance_name[i] > L'9') return false;
+
+    uint64_t val = 0;
+    while (i < instance_name.size() && instance_name[i] >= L'0' && instance_name[i] <= L'9') {
+        val = val * 10u + static_cast<uint64_t>(instance_name[i] - L'0');
+        if (val > 0xFFFFFFFFULL) return false;
+        ++i;
+    }
+    if (i < instance_name.size() && instance_name[i] != L'_') return false;
+    out_pid = static_cast<uint32_t>(val);
+    return true;
 }
 
 }  // namespace taskbai

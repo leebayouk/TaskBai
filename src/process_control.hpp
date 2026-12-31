@@ -18,4 +18,5 @@ bool QueryTargetImagePath(uint32_t pid, std::string& out_utf8_path);
 bool QueryTargetCommandLine(uint32_t pid, std::string& out_utf8_cmdline);
 ActionResult OpenTargetFileLocation(uint32_t pid);
 ActionResult RestartTargetProcess(uint32_t pid);
+ActionResult RunNewTask(const std::string& command_utf8, bool run_as_admin);
 }  // namespace taskbai

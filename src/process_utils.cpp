@@ -99,4 +99,15 @@ std::vector<TreeDisplayRow> BuildProcessTreeRows(const std::vector<ProcessNodeRe
     }
     return out;
 }
+std::string NormalizeAppGroupKey(std::string_view display_name, std::string_view exe_name) {
+    const std::string_view src = !display_name.empty() ? display_name : exe_name;
+    std::string out;
+    out.reserve(src.size());
+    for (char c : src) {
+        if (c >= 'A' && c <= 'Z') out.push_back(static_cast<char>(c - 'A' + 'a'));
+        else out.push_back(c);
+    }
+    return out;
+}
+
 }  // namespace taskbai
