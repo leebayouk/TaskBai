@@ -17,6 +17,24 @@ constexpr int kMinWidth = 840;
 constexpr int kMinHeight = 520;
 constexpr int kResizeBorder = 6;
 
+void UpdateRoundedRegion(HWND hwnd) {
+    if (hwnd == nullptr) return;
+    if (IsZoomed(hwnd)) {
+        SetWindowRgn(hwnd, nullptr, TRUE);
+        return;
+    }
+    RECT rc{};
+    if (!GetWindowRect(hwnd, &rc)) return;
+    const int w = rc.right - rc.left;
+    const int h = rc.bottom - rc.top;
+    if (w > 0 && h > 0) {
+        HRGN rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, 16, 16);
+        if (rgn != nullptr) {
+            SetWindowRgn(hwnd, rgn, TRUE);
+        }
+    }
+}
+
 void ApplyDwmPreferences(HWND hwnd) {
     const BOOL dark_mode = TRUE;
     DwmSetWindowAttribute(hwnd, 20, &dark_mode, sizeof(dark_mode));
@@ -92,6 +110,7 @@ bool AppWindow::Create(HINSTANCE instance, UINT activate_msg, bool start_minimiz
 
     ApplyDwmPreferences(hwnd_);
     SetWindowPos(hwnd_, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+    UpdateRoundedRegion(hwnd_);
 
     if (icon_small_ != nullptr) {
         tray_.Create(hwnd_, icon_small_, L"TaskBai");
@@ -303,6 +322,7 @@ LRESULT AppWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpar
             if (wparam != SIZE_MINIMIZED) {
                 pending_width_ = LOWORD(lparam);
                 pending_height_ = HIWORD(lparam);
+                UpdateRoundedRegion(hwnd);
             }
             return 0;
 

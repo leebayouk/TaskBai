@@ -12,8 +12,8 @@ const char* ThemeModeName(ThemeMode mode) {
     switch (mode) {
         case ThemeMode::OledDark: return "OLED Dark";
         case ThemeMode::Slate:    return "Slate Dark";
-        case ThemeMode::Light:    return "Soft Light";
-        default:                  return "Soft Light";
+        case ThemeMode::Light:    return "Windows 10 Light";
+        default:                  return "Windows 10 Light";
     }
 }
 
@@ -101,35 +101,36 @@ void ApplyImGuiTheme(ThemeMode mode, uint32_t accent_preset, float out_clear_col
 
     ImVec4* c = style.Colors;
     if (mode == ThemeMode::Light) {
-        out_clear_color[0] = 0.804f; out_clear_color[1] = 0.827f; out_clear_color[2] = 0.863f; out_clear_color[3] = 1.000f;
-        c[ImGuiCol_WindowBg] = ImVec4(0.804f, 0.827f, 0.863f, 1.00f);
-        c[ImGuiCol_ChildBg] = ImVec4(0.858f, 0.878f, 0.908f, 1.00f);
-        c[ImGuiCol_Border] = ImVec4(0.675f, 0.710f, 0.765f, 1.00f);
-        c[ImGuiCol_PopupBg] = ImVec4(0.885f, 0.902f, 0.928f, 0.99f);
-        c[ImGuiCol_FrameBg] = ImVec4(0.755f, 0.785f, 0.830f, 1.00f);
-        c[ImGuiCol_FrameBgHovered] = ImVec4(0.715f, 0.750f, 0.802f, 1.00f);
-        c[ImGuiCol_FrameBgActive] = ImVec4(0.675f, 0.718f, 0.780f, 1.00f);
-        c[ImGuiCol_Button] = ImVec4(0.745f, 0.775f, 0.820f, 1.00f);
-        c[ImGuiCol_ButtonHovered] = ImVec4(0.680f, 0.722f, 0.782f, 1.00f);
-        c[ImGuiCol_ButtonActive] = ImVec4(0.615f, 0.670f, 0.745f, 1.00f);
-        c[ImGuiCol_Header] = ImVec4(ac[0], ac[1], ac[2], 0.28f);
-        c[ImGuiCol_HeaderHovered] = ImVec4(ac[0], ac[1], ac[2], 0.20f);
-        c[ImGuiCol_HeaderActive] = ImVec4(ac[0], ac[1], ac[2], 0.36f);
-        c[ImGuiCol_Tab] = ImVec4(0.760f, 0.788f, 0.830f, 1.00f);
-        c[ImGuiCol_TabHovered] = ImVec4(ac[0], ac[1], ac[2], 0.26f);
-        c[ImGuiCol_TabSelected] = ImVec4(ac[0], ac[1], ac[2], 0.30f);
-        c[ImGuiCol_TableHeaderBg] = ImVec4(0.770f, 0.798f, 0.840f, 1.00f);
-        c[ImGuiCol_TableBorderLight] = ImVec4(0.715f, 0.748f, 0.795f, 0.95f);
-        c[ImGuiCol_TableRowBg] = ImVec4(0.862f, 0.880f, 0.908f, 1.00f);
-        c[ImGuiCol_TableRowBgAlt] = ImVec4(0.832f, 0.852f, 0.884f, 1.00f);
+        // Exact Windows 10 Task Manager light theme palette
+        out_clear_color[0] = 1.000f; out_clear_color[1] = 1.000f; out_clear_color[2] = 1.000f; out_clear_color[3] = 1.000f;
+        c[ImGuiCol_WindowBg] = ImVec4(1.000f, 1.000f, 1.000f, 1.00f);
+        c[ImGuiCol_ChildBg] = ImVec4(0.980f, 0.982f, 0.986f, 1.00f);
+        c[ImGuiCol_Border] = ImVec4(0.840f, 0.848f, 0.860f, 1.00f);
+        c[ImGuiCol_PopupBg] = ImVec4(1.000f, 1.000f, 1.000f, 0.99f);
+        c[ImGuiCol_FrameBg] = ImVec4(0.955f, 0.960f, 0.968f, 1.00f);
+        c[ImGuiCol_FrameBgHovered] = ImVec4(0.915f, 0.935f, 0.965f, 1.00f);
+        c[ImGuiCol_FrameBgActive] = ImVec4(0.865f, 0.905f, 0.955f, 1.00f);
+        c[ImGuiCol_Button] = ImVec4(0.935f, 0.940f, 0.948f, 1.00f);
+        c[ImGuiCol_ButtonHovered] = ImVec4(0.885f, 0.930f, 0.985f, 1.00f);
+        c[ImGuiCol_ButtonActive] = ImVec4(0.790f, 0.885f, 0.980f, 1.00f);
+        c[ImGuiCol_Header] = ImVec4(0.800f, 0.910f, 1.000f, 1.00f);
+        c[ImGuiCol_HeaderHovered] = ImVec4(0.898f, 0.953f, 1.000f, 1.00f);
+        c[ImGuiCol_HeaderActive] = ImVec4(0.735f, 0.875f, 0.995f, 1.00f);
+        c[ImGuiCol_Tab] = ImVec4(0.940f, 0.945f, 0.952f, 1.00f);
+        c[ImGuiCol_TabHovered] = ImVec4(0.885f, 0.935f, 0.990f, 1.00f);
+        c[ImGuiCol_TabSelected] = ImVec4(1.000f, 1.000f, 1.000f, 1.00f);
+        c[ImGuiCol_TableHeaderBg] = ImVec4(0.953f, 0.957f, 0.963f, 1.00f);
+        c[ImGuiCol_TableBorderLight] = ImVec4(0.885f, 0.890f, 0.900f, 1.00f);
+        c[ImGuiCol_TableRowBg] = ImVec4(1.000f, 1.000f, 1.000f, 1.00f);
+        c[ImGuiCol_TableRowBgAlt] = ImVec4(1.000f, 1.000f, 1.000f, 1.00f);
         c[ImGuiCol_PlotLines] = ImVec4(ac[0], ac[1], ac[2], 1.00f);
         c[ImGuiCol_PlotHistogram] = ImVec4(ac[0], ac[1], ac[2], 0.88f);
         c[ImGuiCol_CheckMark] = ImVec4(ac[0], ac[1], ac[2], 1.00f);
         c[ImGuiCol_SliderGrab] = ImVec4(ac[0], ac[1], ac[2], 0.85f);
         c[ImGuiCol_SliderGrabActive] = ImVec4(ac[0], ac[1], ac[2], 1.00f);
-        c[ImGuiCol_Text] = ImVec4(0.085f, 0.105f, 0.135f, 1.00f);
-        c[ImGuiCol_TextDisabled] = ImVec4(0.240f, 0.280f, 0.340f, 1.00f);
-        c[ImGuiCol_Separator] = ImVec4(0.690f, 0.725f, 0.775f, 1.00f);
+        c[ImGuiCol_Text] = ImVec4(0.067f, 0.067f, 0.067f, 1.00f);
+        c[ImGuiCol_TextDisabled] = ImVec4(0.360f, 0.380f, 0.410f, 1.00f);
+        c[ImGuiCol_Separator] = ImVec4(0.855f, 0.862f, 0.875f, 1.00f);
     } else if (mode == ThemeMode::OledDark) {
         out_clear_color[0] = 0.000f; out_clear_color[1] = 0.000f; out_clear_color[2] = 0.000f; out_clear_color[3] = 1.000f;
         c[ImGuiCol_WindowBg] = ImVec4(0.000f, 0.000f, 0.000f, 1.00f);

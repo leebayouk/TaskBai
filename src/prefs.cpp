@@ -2,8 +2,6 @@
 
 #include <windows.h>
 
-#include <algorithm>
-
 namespace taskbai {
 namespace {
 
@@ -43,14 +41,14 @@ UserPrefs LoadUserPrefs() {
         }
     }
     if (ReadDword(key, L"WinMaximized", v)) p.win_maximized = (v != 0);
-    if (ReadDword(key, L"MinimizeToTray", v)) p.minimize_to_tray = (v != 0);
     if (ReadDword(key, L"DetailedColumns", v)) p.detailed_process_columns = (v != 0);
     if (ReadDword(key, L"LastTab", v)) p.last_tab = v;
     if (ReadDword(key, L"AccentPreset", v) && v <= 5) p.accent_preset = v;
     if (ReadDword(key, L"RowDensity", v) && v <= 2) p.row_density = v;
-    if (ReadDword(key, L"UiScalePct", v)) p.ui_scale_pct = std::clamp<uint32_t>(v, 90, 120);
-    if (ReadDword(key, L"WindowOpacityPct", v)) p.window_opacity_pct = std::clamp<uint32_t>(v, 80, 100);
-    if (ReadDword(key, L"ShowHeatTint", v)) p.show_heat_tint = (v != 0);
+
+    // Minimize-to-tray and Windows 10 resource heat shading are always enabled by default
+    p.minimize_to_tray = true;
+    p.show_heat_tint = true;
 
     RegCloseKey(key);
     return p;
@@ -72,14 +70,10 @@ void SaveUserPrefs(const UserPrefs& p) {
         WriteDword(key, L"WinH", static_cast<DWORD>(p.win_h));
     }
     WriteDword(key, L"WinMaximized", p.win_maximized ? 1u : 0u);
-    WriteDword(key, L"MinimizeToTray", p.minimize_to_tray ? 1u : 0u);
     WriteDword(key, L"DetailedColumns", p.detailed_process_columns ? 1u : 0u);
     WriteDword(key, L"LastTab", p.last_tab);
     WriteDword(key, L"AccentPreset", p.accent_preset);
     WriteDword(key, L"RowDensity", p.row_density);
-    WriteDword(key, L"UiScalePct", p.ui_scale_pct);
-    WriteDword(key, L"WindowOpacityPct", p.window_opacity_pct);
-    WriteDword(key, L"ShowHeatTint", p.show_heat_tint ? 1u : 0u);
 
     RegCloseKey(key);
 }
