@@ -6,98 +6,213 @@
 #undef IsMinimized
 #undef IsMaximized
 #include "imgui_impl_win32.h"
+
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
+
 namespace taskbai {
 namespace {
-constexpr int kDefaultWidth = 1180, kDefaultHeight = 720, kMinWidth = 780, kMinHeight = 500, kResizeBorder = 6;
+constexpr int kDefaultWidth = 1180;
+constexpr int kDefaultHeight = 720;
+constexpr int kMinWidth = 820;
+constexpr int kMinHeight = 520;
+constexpr int kResizeBorder = 6;
+
 void ApplyDwmPreferences(HWND hwnd) {
-    const BOOL dark_mode = TRUE; DwmSetWindowAttribute(hwnd, 20, &dark_mode, sizeof(dark_mode));
-    const DWORD corner_pref = 2; DwmSetWindowAttribute(hwnd, 33, &corner_pref, sizeof(corner_pref));
+    const BOOL dark_mode = TRUE;
+    DwmSetWindowAttribute(hwnd, 20, &dark_mode, sizeof(dark_mode));
+    const DWORD corner_pref = 2;
+    DwmSetWindowAttribute(hwnd, 33, &corner_pref, sizeof(corner_pref));
 }
 }  // namespace
+
 AppWindow::~AppWindow() { Destroy(); }
+
 bool AppWindow::Create(HINSTANCE instance, UINT activate_msg, bool start_minimized) {
-    instance_ = instance; activate_msg_ = activate_msg;
-    icon_big_ = static_cast<HICON>(LoadImageW(instance_, MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON, GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), LR_DEFAULTCOLOR));
-    icon_small_ = static_cast<HICON>(LoadImageW(instance_, MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR));
-    WNDCLASSEXW wc{}; wc.cbSize = sizeof(wc); wc.style = CS_CLASSDC; wc.lpfnWndProc = &AppWindow::StaticWndProc;
-    wc.hInstance = instance_; wc.hIcon = icon_big_; wc.hIconSm = icon_small_; wc.hCursor = LoadCursorW(nullptr, IDC_ARROW); wc.lpszClassName = kWindowClassName;
-    if (RegisterClassExW(&wc) == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return false;
+    instance_ = instance;
+    activate_msg_ = activate_msg;
+
+    icon_big_ = static_cast<HICON>(LoadImageW(
+        instance_, MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON,
+        GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), LR_DEFAULTCOLOR));
+    icon_small_ = static_cast<HICON>(LoadImageW(
+        instance_, MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON,
+        GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR));
+
+    WNDCLASSEXW wc{};
+    wc.cbSize = sizeof(wc);
+    wc.style = CS_CLASSDC | CS_DBLCLKS;
+    wc.lpfnWndProc = &AppWindow::StaticWndProc;
+    wc.hInstance = instance_;
+    wc.hIcon = icon_big_;
+    wc.hIconSm = icon_small_;
+    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    wc.lpszClassName = kWindowClassName;
+    if (RegisterClassExW(&wc) == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
+        return false;
+    }
+
     const int pos_x = (GetSystemMetrics(SM_CXSCREEN) - kDefaultWidth) / 2;
     const int pos_y = (GetSystemMetrics(SM_CYSCREEN) - kDefaultHeight) / 2;
-    hwnd_ = CreateWindowExW(WS_EX_APPWINDOW, kWindowClassName, L"TaskBai", WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU, pos_x, pos_y, kDefaultWidth, kDefaultHeight, nullptr, nullptr, instance_, this);
+    const DWORD style = WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU;
+
+    hwnd_ = CreateWindowExW(
+        WS_EX_APPWINDOW, kWindowClassName, L"TaskBai", style,
+        pos_x, pos_y, kDefaultWidth, kDefaultHeight, nullptr, nullptr, instance_, this);
     if (hwnd_ == nullptr) return false;
+
     if (icon_big_ != nullptr) SendMessageW(hwnd_, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(icon_big_));
     if (icon_small_ != nullptr) SendMessageW(hwnd_, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(icon_small_));
+
     ApplyDwmPreferences(hwnd_);
     SetWindowPos(hwnd_, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
     ShowWindow(hwnd_, start_minimized ? SW_SHOWMINIMIZED : SW_SHOWDEFAULT);
     UpdateWindow(hwnd_);
     return true;
 }
+
 void AppWindow::Destroy() {
     if (hwnd_ != nullptr) { DestroyWindow(hwnd_); hwnd_ = nullptr; }
     if (instance_ != nullptr) { UnregisterClassW(kWindowClassName, instance_); instance_ = nullptr; }
     if (icon_big_ != nullptr) { DestroyIcon(icon_big_); icon_big_ = nullptr; }
     if (icon_small_ != nullptr) { DestroyIcon(icon_small_); icon_small_ = nullptr; }
 }
+
 void AppWindow::SetAlwaysOnTop(bool enabled) {
     always_on_top_ = enabled;
-    if (hwnd_ != nullptr) SetWindowPos(hwnd_, enabled ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    if (hwnd_ != nullptr) {
+        SetWindowPos(hwnd_, enabled ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
 }
+
 bool AppWindow::ConsumePendingResize(uint32_t& out_width, uint32_t& out_height) {
     if (pending_width_ == 0 || pending_height_ == 0) return false;
-    out_width = pending_width_; out_height = pending_height_; pending_width_ = 0; pending_height_ = 0; return true;
+    out_width = pending_width_;
+    out_height = pending_height_;
+    pending_width_ = 0;
+    pending_height_ = 0;
+    return true;
 }
+
 bool AppWindow::IsMinimized() const noexcept { return hwnd_ != nullptr && IsIconic(hwnd_) != FALSE; }
 bool AppWindow::IsMaximized() const noexcept { return hwnd_ != nullptr && IsZoomed(hwnd_) != FALSE; }
 void AppWindow::ToggleMaximize() const { if (hwnd_ != nullptr) ShowWindow(hwnd_, IsMaximized() ? SW_RESTORE : SW_MAXIMIZE); }
 void AppWindow::Minimize() const { if (hwnd_ != nullptr) ShowWindow(hwnd_, SW_MINIMIZE); }
 void AppWindow::Close() const { if (hwnd_ != nullptr) PostMessageW(hwnd_, WM_CLOSE, 0, 0); }
+
 LRESULT CALLBACK AppWindow::StaticWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
     AppWindow* self = nullptr;
     if (msg == WM_NCCREATE) {
         self = static_cast<AppWindow*>(reinterpret_cast<const CREATESTRUCTW*>(lparam)->lpCreateParams);
-        SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self)); self->hwnd_ = hwnd;
-    } else { self = reinterpret_cast<AppWindow*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA)); }
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
+        self->hwnd_ = hwnd;
+    } else {
+        self = reinterpret_cast<AppWindow*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    }
     return self ? self->HandleMessage(hwnd, msg, wparam, lparam) : DefWindowProcW(hwnd, msg, wparam, lparam);
 }
+
 LRESULT AppWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
-    if (activate_msg_ != 0 && msg == activate_msg_) { ShowWindow(hwnd, IsIconic(hwnd) ? SW_RESTORE : SW_SHOW); SetForegroundWindow(hwnd); return 0; }
-    if (ImGui_ImplWin32_WndProcHandler(hwnd, msg, wparam, lparam)) return 1;
+    if (activate_msg_ != 0 && msg == activate_msg_) {
+        ShowWindow(hwnd, IsIconic(hwnd) ? SW_RESTORE : SW_SHOW);
+        SetForegroundWindow(hwnd);
+        return 0;
+    }
+
+    if (ImGui_ImplWin32_WndProcHandler(hwnd, msg, wparam, lparam)) {
+        return 1;
+    }
+
     switch (msg) {
-        case WM_NCCALCSIZE: if (wparam == TRUE) return 0; break;
-        case WM_NCHITTEST: return HandleNcHitTest(hwnd, lparam);
+        case WM_NCCALCSIZE:
+            if (wparam == TRUE) {
+                if (IsZoomed(hwnd)) {
+                    auto* params = reinterpret_cast<NCCALCSIZE_PARAMS*>(lparam);
+                    HMONITOR mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+                    MONITORINFO mi{};
+                    mi.cbSize = sizeof(mi);
+                    if (GetMonitorInfoW(mon, &mi)) {
+                        params->rgrc[0] = mi.rcWork;
+                    }
+                }
+                return 0;
+            }
+            break;
+
+        case WM_NCHITTEST:
+            return HandleNcHitTest(hwnd, lparam);
+
         case WM_GETMINMAXINFO: {
             auto* mmi = reinterpret_cast<MINMAXINFO*>(lparam);
-            mmi->ptMinTrackSize.x = kMinWidth; mmi->ptMinTrackSize.y = kMinHeight;
+            mmi->ptMinTrackSize.x = kMinWidth;
+            mmi->ptMinTrackSize.y = kMinHeight;
             HMONITOR mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
-            MONITORINFO mi{}; mi.cbSize = sizeof(mi);
+            MONITORINFO mi{};
+            mi.cbSize = sizeof(mi);
             if (GetMonitorInfoW(mon, &mi)) {
-                mmi->ptMaxPosition.x = mi.rcWork.left - mi.rcMonitor.left; mmi->ptMaxPosition.y = mi.rcWork.top - mi.rcMonitor.top;
-                mmi->ptMaxSize.x = mi.rcWork.right - mi.rcWork.left; mmi->ptMaxSize.y = mi.rcWork.bottom - mi.rcWork.top;
+                mmi->ptMaxPosition.x = mi.rcWork.left - mi.rcMonitor.left;
+                mmi->ptMaxPosition.y = mi.rcWork.top - mi.rcMonitor.top;
+                mmi->ptMaxSize.x = mi.rcWork.right - mi.rcWork.left;
+                mmi->ptMaxSize.y = mi.rcWork.bottom - mi.rcWork.top;
             }
             return 0;
         }
-        case WM_SIZE: if (wparam != SIZE_MINIMIZED) { pending_width_ = LOWORD(lparam); pending_height_ = HIWORD(lparam); } return 0;
-        case WM_SETFOCUS: focused_ = true; return 0;
-        case WM_KILLFOCUS: focused_ = false; return 0;
-        case WM_SYSCOMMAND: if ((wparam & 0xfff0) == SC_KEYMENU) return 0; break;
-        case WM_DESTROY: PostQuitMessage(0); return 0;
-        default: break;
+
+        case WM_SIZE:
+            if (wparam != SIZE_MINIMIZED) {
+                pending_width_ = LOWORD(lparam);
+                pending_height_ = HIWORD(lparam);
+            }
+            return 0;
+
+        case WM_SETFOCUS:
+            focused_ = true;
+            return 0;
+
+        case WM_KILLFOCUS:
+            focused_ = false;
+            return 0;
+
+        case WM_SYSCOMMAND:
+            if ((wparam & 0xfff0) == SC_KEYMENU) return 0;
+            break;
+
+        case WM_DESTROY:
+            PostQuitMessage(0);
+            return 0;
+
+        default:
+            break;
     }
+
     return DefWindowProcW(hwnd, msg, wparam, lparam);
 }
+
 LRESULT AppWindow::HandleNcHitTest(HWND hwnd, LPARAM lparam) const {
     POINT pt{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
-    RECT rc{}; GetWindowRect(hwnd, &rc);
+    RECT rc{};
+    GetWindowRect(hwnd, &rc);
+
     if (!IsMaximized()) {
-        const bool l = pt.x >= rc.left && pt.x < rc.left + kResizeBorder, r = pt.x < rc.right && pt.x >= rc.right - kResizeBorder;
-        const bool t = pt.y >= rc.top && pt.y < rc.top + kResizeBorder, b = pt.y < rc.bottom && pt.y >= rc.bottom - kResizeBorder;
-        if (t && l) return HTTOPLEFT; if (t && r) return HTTOPRIGHT; if (b && l) return HTBOTTOMLEFT; if (b && r) return HTBOTTOMRIGHT;
-        if (l) return HTLEFT; if (r) return HTRIGHT; if (t) return HTTOP; if (b) return HTBOTTOM;
+        const bool l = pt.x >= rc.left && pt.x < rc.left + kResizeBorder;
+        const bool r = pt.x < rc.right && pt.x >= rc.right - kResizeBorder;
+        const bool t = pt.y >= rc.top && pt.y < rc.top + kResizeBorder;
+        const bool b = pt.y < rc.bottom && pt.y >= rc.bottom - kResizeBorder;
+        if (t && l) return HTTOPLEFT;
+        if (t && r) return HTTOPRIGHT;
+        if (b && l) return HTBOTTOMLEFT;
+        if (b && r) return HTBOTTOMRIGHT;
+        if (l) return HTLEFT;
+        if (r) return HTRIGHT;
+        if (t) return HTTOP;
+        if (b) return HTBOTTOM;
     }
-    if ((pt.y - rc.top) >= 0 && (pt.y - rc.top) < title_bar_height_ && (pt.x - rc.left) < ((rc.right - rc.left) - title_bar_buttons_width_)) return HTCAPTION;
+
+    const int rel_y = pt.y - rc.top;
+    const int rel_x = pt.x - rc.left;
+    const int width = rc.right - rc.left;
+    if (rel_y >= 0 && rel_y < title_bar_height_ && rel_x < (width - title_bar_buttons_width_)) {
+        return HTCAPTION;
+    }
     return HTCLIENT;
 }
 }  // namespace taskbai
