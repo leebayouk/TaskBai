@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-project(TaskBai VERSION 1.1.0 LANGUAGES CXX)
+project(TaskBai VERSION 1.2.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -90,8 +90,6 @@ add_executable(TaskBai WIN32
     src/privileges.cpp
     src/process_control.hpp
     src/process_control.cpp
-    src/process_inspector.hpp
-    src/process_inspector.cpp
     src/theme.hpp
     src/theme.cpp
     src/ifeo.hpp

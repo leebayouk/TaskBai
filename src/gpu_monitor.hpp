@@ -18,6 +18,7 @@ struct GpuLiveMetrics {
     int32_t fan_rpm = -1;
     int32_t fan_percent = -1;
     std::string sensor_source;
+    int32_t cpu_temp_c = -1;
 };
 class GpuMonitor {
 public:

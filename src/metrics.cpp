@@ -64,4 +64,15 @@ bool ContainsIgnoreCaseAscii(std::string_view haystack, std::string_view needle)
     }
     return false;
 }
+int32_t KelvinToCelsius(double kelvin) {
+    if (!std::isfinite(kelvin) || kelvin < 200.0 || kelvin > 420.0) {
+        return -1;
+    }
+    const double c = kelvin - 273.15;
+    if (c < 0.0 || c > 130.0) {
+        return -1;
+    }
+    return static_cast<int32_t>(std::lround(c));
+}
+
 }  // namespace taskbai

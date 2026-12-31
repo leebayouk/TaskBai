@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstring>
+#include <unordered_set>
 namespace taskbai {
 namespace {
 using NTSTATUS = LONG;
@@ -35,6 +36,21 @@ std::string WideToUtf8(const wchar_t* data, size_t n) {
     WideCharToMultiByte(CP_UTF8, 0, data, static_cast<int>(n), out.data(), needed, nullptr, nullptr);
     return out;
 }
+BOOL CALLBACK EnumAppWindowsProc(HWND hwnd, LPARAM lparam) {
+    if (!IsWindowVisible(hwnd)) return TRUE;
+    if (GetWindow(hwnd, GW_OWNER) != nullptr) return TRUE;
+    const LONG_PTR ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+    if ((ex & WS_EX_TOOLWINDOW) != 0) return TRUE;
+    if (GetWindowTextLengthW(hwnd) <= 0) return TRUE;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hwnd, &pid);
+    if (pid != 0) {
+        auto* pids = reinterpret_cast<std::unordered_set<uint32_t>*>(lparam);
+        pids->insert(static_cast<uint32_t>(pid));
+    }
+    return TRUE;
+}
+
 void PushHistorySample(std::vector<float>& history, float value) {
     if (history.size() < kHistoryLength) history.resize(kHistoryLength, 0.0f);
     std::rotate(history.begin(), history.begin() + 1, history.end());
@@ -148,6 +164,7 @@ void SnapshotEngine::CollectOnce() {
         snap->cpu_current_mhz = QueryCurrentCpuClockMhz();
     }
     snap->gpu = last_gpu_;
+    snap->cpu_temp_c = last_gpu_.cpu_temp_c;
 
     ULONG ret_len = 0; NTSTATUS proc_status = kStatusInfoLengthMismatch;
     for (int attempt = 0; attempt < 6; ++attempt) {
@@ -158,6 +175,8 @@ void SnapshotEngine::CollectOnce() {
         proc_buffer_.resize(next_size);
     }
 
+    std::unordered_set<uint32_t> app_pids;
+    EnumWindows(&EnumAppWindowsProc, reinterpret_cast<LPARAM>(&app_pids));
     std::unordered_map<uint32_t, PrevProcSample> next_prev_procs;
     if (proc_status == kStatusSuccess && proc_buffer_.size() >= sizeof(NtSystemProcessInformation)) {
         size_t offset = 0, visited = 0;
@@ -166,6 +185,7 @@ void SnapshotEngine::CollectOnce() {
             ++visited;
             ProcessEntry entry{};
             entry.pid = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(spi->UniqueProcessId));
+            entry.is_app = (entry.pid != 0 && app_pids.count(entry.pid) > 0);
             entry.parent_pid = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(spi->InheritedFromUniqueProcessId));
             entry.session_id = spi->SessionId; entry.thread_count = spi->NumberOfThreads;
             entry.handle_count = spi->HandleCount; entry.base_priority = spi->BasePriority; entry.create_time = spi->CreateTime.QuadPart;

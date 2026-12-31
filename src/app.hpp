@@ -8,7 +8,6 @@
 #include "nt_snapshot.hpp"
 #include "privileges.hpp"
 #include "process_control.hpp"
-#include "process_inspector.hpp"
 #include "process_utils.hpp"
 #include "startup_manager.hpp"
 #include "theme.hpp"
@@ -27,12 +26,18 @@ enum class ActiveTab {
     Performance,
     Hardware,
     Startup,
-    Inspector,
     Settings
+};
+
+enum class ProcessFilterMode {
+    All = 0,
+    Apps,
+    Background
 };
 
 enum class ProcessSortColumn {
     Name = 0,
+    Type,
     Pid,
     Cpu,
     WorkingSet,
@@ -49,7 +54,6 @@ public:
         AppWindow& window,
         Dx11Context& dx11,
         SnapshotEngine& snapshot_engine,
-        ProcessInspector& inspector,
         AutoUpdater& updater,
         const PrivilegeStatus& priv_status,
         const LaunchOptions& launch_opts,
@@ -76,7 +80,6 @@ private:
     void DrawPerformanceTab(const SystemSnapshot* snap);
     void DrawHardwareTab(const SystemSnapshot* snap);
     void DrawStartupTab();
-    void DrawInspectorTab();
     void DrawSettingsTab();
     void DrawAffinityModal();
     void RebuildDisplayRows(const SystemSnapshot& snap);
@@ -87,7 +90,6 @@ private:
     AppWindow& window_;
     Dx11Context& dx11_;
     SnapshotEngine& snapshot_engine_;
-    ProcessInspector& inspector_;
     AutoUpdater& updater_;
     PrivilegeStatus priv_status_;
     LaunchOptions launch_opts_;
@@ -98,7 +100,6 @@ private:
     float clear_color_[4] = {0.0f, 0.0f, 0.0f, 1.0f};
     IfeoStatus ifeo_status_{};
 
-    // Smoothly interpolated meter values (0..100) for fluid UI motion
     float smooth_cpu_ = 0.0f;
     float smooth_ram_ = 0.0f;
     float smooth_gpu_ = 0.0f;
@@ -117,9 +118,9 @@ private:
     bool occluded_ = false;
     ActiveTab active_tab_ = ActiveTab::Processes;
     bool tree_view_ = false;
+    ProcessFilterMode process_filter_ = ProcessFilterMode::All;
 
     char filter_buf_[128]{};
-    char inspect_filter_buf_[128]{};
     uint32_t selected_pid_ = 0;
     bool has_selection_ = false;
 
@@ -127,6 +128,8 @@ private:
     bool sort_ascending_ = false;
     uint64_t cached_sequence_ = 0;
     bool rows_dirty_ = true;
+    uint32_t app_count_ = 0;
+    uint32_t bg_count_ = 0;
     std::vector<TreeDisplayRow> display_rows_;
 
     std::string status_message_;

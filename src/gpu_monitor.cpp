@@ -1,4 +1,5 @@
 #include "gpu_monitor.hpp"
+#include "metrics.hpp"
 #include <windows.h>
 #include <dxgi1_4.h>
 #include <pdh.h>
@@ -55,6 +56,7 @@ struct GpuMonitor::Impl {
     uint64_t shared_vram = 0;
     PDH_HQUERY pdh_query = nullptr;
     PDH_HCOUNTER gpu_counter = nullptr;
+    PDH_HCOUNTER thermal_counter = nullptr;
     bool pdh_primed = false;
 
     HMODULE adl_dll = nullptr;
@@ -100,7 +102,13 @@ struct GpuMonitor::Impl {
     void InitPdh() {
         if (PdhOpenQueryW(nullptr, 0, &pdh_query) != ERROR_SUCCESS) { pdh_query = nullptr; return; }
         if (PdhAddEnglishCounterW(pdh_query, L"\\GPU Engine(*)\\Utilization Percentage", 0, &gpu_counter) != ERROR_SUCCESS) {
-            PdhCloseQuery(pdh_query); pdh_query = nullptr; gpu_counter = nullptr; return;
+            gpu_counter = nullptr;
+        }
+        if (PdhAddEnglishCounterW(pdh_query, L"\\Thermal Zone Information(*)\\Temperature", 0, &thermal_counter) != ERROR_SUCCESS) {
+            thermal_counter = nullptr;
+        }
+        if (gpu_counter == nullptr && thermal_counter == nullptr) {
+            PdhCloseQuery(pdh_query); pdh_query = nullptr; return;
         }
         PdhCollectQueryData(pdh_query);
         pdh_primed = true;
@@ -175,8 +183,25 @@ GpuLiveMetrics GpuMonitor::Sample(bool include_sensors) {
         out.shared_used_bytes = nonlocal_mem.CurrentUsage;
     }
 
-    if (impl_->pdh_query != nullptr && impl_->gpu_counter != nullptr &&
-        PdhCollectQueryData(impl_->pdh_query) == ERROR_SUCCESS && impl_->pdh_primed) {
+    if (impl_->pdh_query != nullptr && PdhCollectQueryData(impl_->pdh_query) == ERROR_SUCCESS && impl_->pdh_primed) {
+        if (impl_->thermal_counter != nullptr) {
+            DWORD tbuf_size = 0, titem_count = 0;
+            PDH_STATUS tst = PdhGetFormattedCounterArrayW(impl_->thermal_counter, PDH_FMT_DOUBLE, &tbuf_size, &titem_count, nullptr);
+            if (tst == static_cast<PDH_STATUS>(PDH_MORE_DATA) && tbuf_size > 0 && tbuf_size < 1024 * 1024) {
+                std::vector<uint8_t> tbuf(tbuf_size);
+                auto* titems = reinterpret_cast<PDH_FMT_COUNTERVALUE_ITEM_W*>(tbuf.data());
+                if (PdhGetFormattedCounterArrayW(impl_->thermal_counter, PDH_FMT_DOUBLE, &tbuf_size, &titem_count, titems) == ERROR_SUCCESS) {
+                    int32_t max_c = -1;
+                    for (DWORD i = 0; i < titem_count; ++i) {
+                        if (titems[i].FmtValue.CStatus != ERROR_SUCCESS) continue;
+                        const int32_t c = KelvinToCelsius(titems[i].FmtValue.doubleValue);
+                        if (c > max_c) max_c = c;
+                    }
+                    out.cpu_temp_c = max_c;
+                }
+            }
+        }
+        if (impl_->gpu_counter != nullptr) {
         DWORD buf_size = 0, item_count = 0;
         PDH_STATUS st = PdhGetFormattedCounterArrayW(impl_->gpu_counter, PDH_FMT_DOUBLE, &buf_size, &item_count, nullptr);
         if (st == static_cast<PDH_STATUS>(PDH_MORE_DATA) && buf_size > 0 && buf_size < 16 * 1024 * 1024) {
@@ -193,6 +218,7 @@ GpuLiveMetrics GpuMonitor::Sample(bool include_sensors) {
                 }
                 out.utilization_percent = std::clamp(std::max(eng_3d, eng_max), 0.0, 100.0);
             }
+        }
         }
     }
 

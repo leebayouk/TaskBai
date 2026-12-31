@@ -16,13 +16,14 @@ struct ProcessEntry {
     int32_t base_priority = 0; int64_t create_time = 0; std::string name; double cpu_percent = 0.0;
     uint64_t working_set_bytes = 0; uint64_t private_bytes = 0; uint64_t pagefile_bytes = 0;
     double io_read_bps = 0.0; double io_write_bps = 0.0;
+    bool is_app = false;
 };
 struct MemorySummary {
     uint64_t total_phys_bytes = 0; uint64_t avail_phys_bytes = 0; uint64_t used_phys_bytes = 0;
     uint64_t total_commit_bytes = 0; uint64_t used_commit_bytes = 0; double memory_load_percent = 0.0;
 };
 struct SystemSnapshot {
-    uint64_t sequence = 0; double total_cpu_percent = 0.0; uint32_t cpu_current_mhz = 0;
+    uint64_t sequence = 0; double total_cpu_percent = 0.0; uint32_t cpu_current_mhz = 0; int32_t cpu_temp_c = -1;
     uint32_t total_processes = 0; uint32_t total_threads = 0; uint32_t total_handles = 0;
     MemorySummary memory{}; GpuLiveMetrics gpu{};
     std::vector<double> core_cpu_percent; std::vector<ProcessEntry> processes;

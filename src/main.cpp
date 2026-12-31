@@ -3,7 +3,6 @@
 #include "dx11_context.hpp"
 #include "nt_snapshot.hpp"
 #include "privileges.hpp"
-#include "process_inspector.hpp"
 #include "single_instance.hpp"
 #include "updater.hpp"
 #include "window.hpp"
@@ -50,14 +49,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR cmd_line, int) {
     taskbai::SnapshotEngine snapshot_engine;
     snapshot_engine.Start(1000, wake_event);
 
-    taskbai::ProcessInspector inspector;
-    inspector.Start(wake_event);
-
     taskbai::AutoUpdater updater(wake_event);
 
-    taskbai::Application app(window, dx11, snapshot_engine, inspector, updater, priv_status, launch_opts, wake_event);
+    taskbai::Application app(window, dx11, snapshot_engine, updater, priv_status, launch_opts, wake_event);
     if (!app.InitializeImGui()) {
-        inspector.Stop();
         snapshot_engine.Stop();
         dx11.Shutdown();
         window.Destroy();
@@ -67,7 +62,6 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR cmd_line, int) {
 
     const int exit_code = app.Run();
     app.ShutdownImGui();
-    inspector.Stop();
     snapshot_engine.Stop();
     dx11.Shutdown();
     window.Destroy();

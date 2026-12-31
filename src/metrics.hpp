@@ -9,4 +9,5 @@ double ComputeBytesPerSec(uint64_t bytes_delta, double elapsed_seconds);
 std::string FormatBytes(uint64_t bytes);
 std::string FormatBytesPerSec(double bytes_per_sec);
 bool ContainsIgnoreCaseAscii(std::string_view haystack, std::string_view needle);
+int32_t KelvinToCelsius(double kelvin);
 }  // namespace taskbai
