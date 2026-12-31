@@ -16,6 +16,8 @@ public:
     bool IsFocused() const noexcept { return focused_; }
     bool IsAlwaysOnTop() const noexcept { return always_on_top_; }
     void SetAlwaysOnTop(bool enabled);
+    void SetDarkMode(bool dark) const;
+    HINSTANCE Instance() const noexcept { return instance_; }
     void SetTitleBarHeight(int height_px) noexcept { title_bar_height_ = height_px; }
     void SetTitleBarButtonsWidth(int width_px) noexcept { title_bar_buttons_width_ = width_px; }
     void ToggleMaximize() const;

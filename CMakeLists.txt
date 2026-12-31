@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-project(TaskBai VERSION 1.0.1 LANGUAGES CXX)
+project(TaskBai VERSION 1.1.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -52,6 +52,8 @@ add_library(taskbai_core STATIC
     src/ifeo_utils.cpp
     src/smbios_parser.hpp
     src/smbios_parser.cpp
+    src/updater_utils.hpp
+    src/updater_utils.cpp
 )
 
 target_include_directories(taskbai_core PUBLIC
@@ -72,6 +74,8 @@ add_executable(TaskBai WIN32
     src/window.cpp
     src/dx11_context.hpp
     src/dx11_context.cpp
+    src/icon_cache.hpp
+    src/icon_cache.cpp
     src/single_instance.hpp
     src/single_instance.cpp
     src/nt_snapshot.hpp
@@ -92,6 +96,8 @@ add_executable(TaskBai WIN32
     src/theme.cpp
     src/ifeo.hpp
     src/ifeo.cpp
+    src/updater.hpp
+    src/updater.cpp
     resources/TaskBai.manifest
     "${CMAKE_CURRENT_BINARY_DIR}/generated/version.rc"
 )
@@ -110,6 +116,8 @@ target_link_libraries(TaskBai PRIVATE
     dwmapi
     pdh
     powrprof
+    winhttp
+    bcrypt
     ole32
     user32
     gdi32
@@ -125,7 +133,7 @@ endif()
 
 if(TASKBAI_BUILD_TESTS)
     enable_testing()
-    foreach(test_name cmdline metrics process_utils ifeo smbios)
+    foreach(test_name cmdline metrics process_utils ifeo smbios updater)
         add_executable(TaskBai_${test_name}_tests tests/test_${test_name}.cpp)
         target_link_libraries(TaskBai_${test_name}_tests PRIVATE taskbai_core)
         if(MSVC)

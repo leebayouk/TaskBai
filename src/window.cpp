@@ -77,6 +77,13 @@ void AppWindow::Destroy() {
     if (icon_small_ != nullptr) { DestroyIcon(icon_small_); icon_small_ = nullptr; }
 }
 
+void AppWindow::SetDarkMode(bool dark) const {
+    if (hwnd_ != nullptr) {
+        const BOOL val = dark ? TRUE : FALSE;
+        DwmSetWindowAttribute(hwnd_, 20, &val, sizeof(val));
+    }
+}
+
 void AppWindow::SetAlwaysOnTop(bool enabled) {
     always_on_top_ = enabled;
     if (hwnd_ != nullptr) {

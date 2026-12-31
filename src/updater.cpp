@@ -1,0 +1,340 @@
+#include "updater.hpp"
+
+#include "version.hpp"
+
+#include <windows.h>
+#include <bcrypt.h>
+#include <winhttp.h>
+
+#include <cstdio>
+#include <fstream>
+#include <vector>
+
+namespace taskbai {
+
+namespace {
+
+constexpr const wchar_t* kLatestReleaseUrl =
+    L"https://api.github.com/repos/leebayouk/TaskBai/releases/latest";
+
+struct ScopedWinHttp {
+    HINTERNET h = nullptr;
+    ~ScopedWinHttp() { if (h != nullptr) WinHttpCloseHandle(h); }
+    explicit operator bool() const noexcept { return h != nullptr; }
+};
+
+std::wstring Utf8ToWide(std::string_view s) {
+    if (s.empty()) return {};
+    const int needed = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
+    if (needed <= 0) return {};
+    std::wstring out(static_cast<size_t>(needed), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), out.data(), needed);
+    return out;
+}
+
+bool HttpGetToBuffer(const std::wstring& url, std::vector<uint8_t>& out_data, std::string& out_error, size_t max_bytes = 64 * 1024 * 1024) {
+    URL_COMPONENTSW uc{};
+    uc.dwStructSize = sizeof(uc);
+    wchar_t host[256]{};
+    wchar_t path[2048]{};
+    uc.lpszHostName = host;
+    uc.dwHostNameLength = static_cast<DWORD>(std::size(host));
+    uc.lpszUrlPath = path;
+    uc.dwUrlPathLength = static_cast<DWORD>(std::size(path));
+
+    if (!WinHttpCrackUrl(url.c_str(), static_cast<DWORD>(url.size()), 0, &uc)) {
+        out_error = "Invalid release URL.";
+        return false;
+    }
+
+    ScopedWinHttp session{WinHttpOpen(L"TaskBai-Updater/1.1", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0)};
+    if (!session) {
+        out_error = "Failed to initialize WinHTTP session.";
+        return false;
+    }
+
+    DWORD redir = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
+    WinHttpSetOption(session.h, WINHTTP_OPTION_REDIRECT_POLICY, &redir, sizeof(redir));
+    WinHttpSetTimeouts(session.h, 8000, 8000, 15000, 30000);
+
+    ScopedWinHttp connect{WinHttpConnect(session.h, host, uc.nPort, 0)};
+    if (!connect) {
+        out_error = "Failed to connect to GitHub.";
+        return false;
+    }
+
+    const DWORD flags = (uc.nScheme == INTERNET_SCHEME_HTTPS) ? WINHTTP_FLAG_SECURE : 0;
+    ScopedWinHttp req{WinHttpOpenRequest(connect.h, L"GET", path, nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, flags)};
+    if (!req) {
+        out_error = "Failed to open HTTP request.";
+        return false;
+    }
+
+    WinHttpAddRequestHeaders(req.h, L"Accept: application/vnd.github+json\r\n", static_cast<DWORD>(-1), WINHTTP_ADDREQ_FLAG_ADD);
+
+    if (!WinHttpSendRequest(req.h, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
+        !WinHttpReceiveResponse(req.h, nullptr)) {
+        out_error = "Network error while contacting GitHub.";
+        return false;
+    }
+
+    DWORD status_code = 0;
+    DWORD status_size = sizeof(status_code);
+    if (!WinHttpQueryHeaders(req.h, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &status_code, &status_size, WINHTTP_NO_HEADER_INDEX) ||
+        status_code < 200 || status_code >= 300) {
+        char buf[64]{};
+        std::snprintf(buf, sizeof(buf), "GitHub returned HTTP %lu.", static_cast<unsigned long>(status_code));
+        out_error = buf;
+        return false;
+    }
+
+    out_data.clear();
+    for (;;) {
+        DWORD avail = 0;
+        if (!WinHttpQueryDataAvailable(req.h, &avail) || avail == 0) break;
+        if (out_data.size() + avail > max_bytes) {
+            out_error = "Downloaded payload exceeded safety size limit.";
+            return false;
+        }
+        const size_t prev = out_data.size();
+        out_data.resize(prev + avail);
+        DWORD read_bytes = 0;
+        if (!WinHttpReadData(req.h, out_data.data() + prev, avail, &read_bytes)) {
+            out_error = "Error while reading HTTP response.";
+            return false;
+        }
+        out_data.resize(prev + read_bytes);
+        if (read_bytes == 0) break;
+    }
+    return true;
+}
+
+bool ComputeSha256Hex(const std::vector<uint8_t>& data, std::string& out_hex) {
+    BCRYPT_ALG_HANDLE alg = nullptr;
+    BCRYPT_HASH_HANDLE hash = nullptr;
+    if (BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, nullptr, 0) < 0) return false;
+
+    DWORD obj_len = 0, cb = 0;
+    if (BCryptGetProperty(alg, BCRYPT_OBJECT_LENGTH, reinterpret_cast<PUCHAR>(&obj_len), sizeof(obj_len), &cb, 0) < 0) {
+        BCryptCloseAlgorithmProvider(alg, 0);
+        return false;
+    }
+
+    std::vector<uint8_t> hash_obj(obj_len);
+    uint8_t digest[32]{};
+    bool ok = false;
+    if (BCryptCreateHash(alg, &hash, hash_obj.data(), obj_len, nullptr, 0, 0) >= 0) {
+        if (BCryptHashData(hash, const_cast<PUCHAR>(data.data()), static_cast<ULONG>(data.size()), 0) >= 0 &&
+            BCryptFinishHash(hash, digest, sizeof(digest), 0) >= 0) {
+            ok = true;
+        }
+        BCryptDestroyHash(hash);
+    }
+    BCryptCloseAlgorithmProvider(alg, 0);
+    if (!ok) return false;
+
+    static constexpr char kHex[] = "0123456789abcdef";
+    out_hex.clear();
+    out_hex.reserve(64);
+    for (uint8_t b : digest) {
+        out_hex.push_back(kHex[(b >> 4) & 0x0F]);
+        out_hex.push_back(kHex[b & 0x0F]);
+    }
+    return true;
+}
+
+bool LaunchSelfReplaceScript(const std::wstring& zip_path, const std::wstring& target_exe) {
+    wchar_t temp_dir[MAX_PATH]{};
+    if (GetTempPathW(MAX_PATH, temp_dir) == 0) return false;
+
+    const std::wstring work_dir = std::wstring(temp_dir) + L"TaskBai_update";
+    const std::wstring script_path = work_dir + L"\\apply_update.ps1";
+    const DWORD self_pid = GetCurrentProcessId();
+
+    std::wofstream ps(script_path);
+    if (!ps.is_open()) return false;
+    ps << L"$ErrorActionPreference = 'Stop'\n";
+    ps << L"for ($i = 0; $i -lt 40; $i++) {\n";
+    ps << L"  if (-not (Get-Process -Id " << self_pid << L" -ErrorAction SilentlyContinue)) { break }\n";
+    ps << L"  Start-Sleep -Milliseconds 250\n";
+    ps << L"}\n";
+    ps << L"$extract = '" << work_dir << L"\\extracted'\n";
+    ps << L"if (Test-Path $extract) { Remove-Item -Recurse -Force $extract }\n";
+    ps << L"Expand-Archive -LiteralPath '" << zip_path << L"' -DestinationPath $extract -Force\n";
+    ps << L"$newExe = Get-ChildItem -Path $extract -Filter 'TaskBai.exe' -Recurse | Select-Object -First 1\n";
+    ps << L"if ($null -eq $newExe) { exit 1 }\n";
+    ps << L"Copy-Item -LiteralPath $newExe.FullName -Destination '" << target_exe << L"' -Force\n";
+    ps << L"Start-Process -FilePath '" << target_exe << L"'\n";
+    ps.close();
+
+    std::wstring cmd = L"powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File \"" + script_path + L"\"";
+    std::vector<wchar_t> mutable_cmd(cmd.begin(), cmd.end());
+    mutable_cmd.push_back(L'\0');
+
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESHOWWINDOW;
+    si.wShowWindow = SW_HIDE;
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(nullptr, mutable_cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+        return false;
+    }
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return true;
+}
+
+}  // namespace
+
+AutoUpdater::AutoUpdater(void* wake_event_handle) : wake_event_(wake_event_handle) {
+    state_.status_text = std::string("Installed version: v") + kVersionString;
+}
+
+AutoUpdater::~AutoUpdater() {
+    JoinWorker();
+}
+
+void AutoUpdater::JoinWorker() {
+    if (worker_.joinable()) {
+        worker_.join();
+    }
+}
+
+void AutoUpdater::SetState(UpdatePhase phase, std::string text, const ReleaseInfo* rel) {
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        state_.phase = phase;
+        state_.status_text = std::move(text);
+        if (rel != nullptr) {
+            state_.release = *rel;
+        }
+    }
+    if (wake_event_ != nullptr) {
+        SetEvent(static_cast<HANDLE>(wake_event_));
+    }
+}
+
+UpdateSnapshot AutoUpdater::Snapshot() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return state_;
+}
+
+void AutoUpdater::CheckForUpdatesAsync() {
+    if (busy_.exchange(true)) return;
+    JoinWorker();
+
+    SetState(UpdatePhase::Checking, "Checking GitHub for updates...");
+    worker_ = std::thread([this]() {
+        std::vector<uint8_t> payload;
+        std::string err;
+        if (!HttpGetToBuffer(kLatestReleaseUrl, payload, err, 2 * 1024 * 1024)) {
+            SetState(UpdatePhase::Error, "Update check failed: " + err);
+            busy_.store(false);
+            return;
+        }
+
+        const std::string_view json(reinterpret_cast<const char*>(payload.data()), payload.size());
+        const ReleaseInfo rel = ParseGithubReleaseJson(json);
+        if (!rel.valid) {
+            SetState(UpdatePhase::Error, "Could not parse latest GitHub release metadata.");
+            busy_.store(false);
+            return;
+        }
+
+        if (IsNewerVersion(kVersionString, rel.tag_name)) {
+            SetState(UpdatePhase::UpdateAvailable, "New release available: " + rel.tag_name, &rel);
+        } else {
+            SetState(UpdatePhase::UpToDate, "TaskBai v" + std::string(kVersionString) + " is up to date.", &rel);
+        }
+        busy_.store(false);
+    });
+}
+
+void AutoUpdater::DownloadAndInstallAsync(void* main_hwnd) {
+    if (busy_.exchange(true)) return;
+    JoinWorker();
+
+    const UpdateSnapshot cur = Snapshot();
+    if (cur.release.zip_download_url.empty()) {
+        SetState(UpdatePhase::Error, "No TaskBai-win64.zip asset found in latest release.");
+        busy_.store(false);
+        return;
+    }
+
+    SetState(UpdatePhase::Downloading, "Downloading " + cur.release.tag_name + "...");
+    worker_ = std::thread([this, rel = cur.release, main_hwnd]() {
+        std::vector<uint8_t> zip_bytes;
+        std::string err;
+        if (!HttpGetToBuffer(Utf8ToWide(rel.zip_download_url), zip_bytes, err)) {
+            SetState(UpdatePhase::Error, "Download failed: " + err);
+            busy_.store(false);
+            return;
+        }
+
+        // Verify SHA-256 against SHA256SUMS.txt if published with the release
+        if (!rel.checksums_download_url.empty()) {
+            SetState(UpdatePhase::Verifying, "Verifying SHA-256 checksum...");
+            std::vector<uint8_t> sum_bytes;
+            if (!HttpGetToBuffer(Utf8ToWide(rel.checksums_download_url), sum_bytes, err, 64 * 1024)) {
+                SetState(UpdatePhase::Error, "Failed to download SHA256SUMS.txt: " + err);
+                busy_.store(false);
+                return;
+            }
+            const std::string expected = ParseSha256ForFile(
+                std::string_view(reinterpret_cast<const char*>(sum_bytes.data()), sum_bytes.size()),
+                "TaskBai-win64.zip"
+            );
+            std::string actual;
+            if (expected.empty() || !ComputeSha256Hex(zip_bytes, actual) || !HexEqualIgnoreCase(expected, actual)) {
+                SetState(UpdatePhase::Error, "SHA-256 verification failed. Update aborted.");
+                busy_.store(false);
+                return;
+            }
+        }
+
+        wchar_t temp_dir[MAX_PATH]{};
+        if (GetTempPathW(MAX_PATH, temp_dir) == 0) {
+            SetState(UpdatePhase::Error, "Unable to locate Temp directory.");
+            busy_.store(false);
+            return;
+        }
+
+        const std::wstring work_dir = std::wstring(temp_dir) + L"TaskBai_update";
+        CreateDirectoryW(work_dir.c_str(), nullptr);
+        const std::wstring zip_path = work_dir + L"\\TaskBai-win64.zip";
+
+        {
+            std::ofstream out(zip_path, std::ios::binary | std::ios::trunc);
+            if (!out.is_open()) {
+                SetState(UpdatePhase::Error, "Unable to write downloaded ZIP to Temp folder.");
+                busy_.store(false);
+                return;
+            }
+            out.write(reinterpret_cast<const char*>(zip_bytes.data()), static_cast<std::streamsize>(zip_bytes.size()));
+        }
+
+        std::wstring self_exe(1024, L'\0');
+        const DWORD len = GetModuleFileNameW(nullptr, self_exe.data(), static_cast<DWORD>(self_exe.size()));
+        if (len == 0 || len >= self_exe.size()) {
+            SetState(UpdatePhase::Error, "Unable to resolve current TaskBai.exe path.");
+            busy_.store(false);
+            return;
+        }
+        self_exe.resize(len);
+
+        if (!LaunchSelfReplaceScript(zip_path, self_exe)) {
+            SetState(UpdatePhase::Error, "Failed to launch updater swap helper.");
+            busy_.store(false);
+            return;
+        }
+
+        SetState(UpdatePhase::ReadyToRestart, "Applying update and restarting...");
+        busy_.store(false);
+
+        if (main_hwnd != nullptr) {
+            PostMessageW(static_cast<HWND>(main_hwnd), WM_CLOSE, 0, 0);
+        }
+    });
+}
+
+}  // namespace taskbai

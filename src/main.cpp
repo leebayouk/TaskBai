@@ -5,6 +5,7 @@
 #include "privileges.hpp"
 #include "process_inspector.hpp"
 #include "single_instance.hpp"
+#include "updater.hpp"
 #include "window.hpp"
 
 #include <objbase.h>
@@ -52,7 +53,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR cmd_line, int) {
     taskbai::ProcessInspector inspector;
     inspector.Start(wake_event);
 
-    taskbai::Application app(window, dx11, snapshot_engine, inspector, priv_status, launch_opts, wake_event);
+    taskbai::AutoUpdater updater(wake_event);
+
+    taskbai::Application app(window, dx11, snapshot_engine, inspector, updater, priv_status, launch_opts, wake_event);
     if (!app.InitializeImGui()) {
         inspector.Stop();
         snapshot_engine.Stop();
