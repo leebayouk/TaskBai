@@ -135,7 +135,7 @@ const char* BusTypeName(STORAGE_BUS_TYPE bus) {
         case BusTypeUsb:  return "USB";
         case BusTypeScsi: return "SCSI";
         case BusTypeSas:  return "SAS";
-        case BusTypeRaid: return "RAID";
+        case BusTypeRAID: return "RAID";
         case BusTypeSd:   return "SD";
         default:          return "Other";
     }

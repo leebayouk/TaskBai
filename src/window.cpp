@@ -3,6 +3,8 @@
 #include "single_instance.hpp"
 #include <dwmapi.h>
 #include <windowsx.h>
+#undef IsMinimized
+#undef IsMaximized
 #include "imgui_impl_win32.h"
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
 namespace taskbai {
