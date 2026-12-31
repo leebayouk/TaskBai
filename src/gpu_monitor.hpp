@@ -1,0 +1,33 @@
+#pragma once
+#include <cstdint>
+#include <string>
+namespace taskbai {
+struct GpuLiveMetrics {
+    bool available = false;
+    std::string adapter_name;
+    double utilization_percent = 0.0;
+    uint64_t vram_used_bytes = 0;
+    uint64_t vram_budget_bytes = 0;
+    uint64_t vram_dedicated_bytes = 0;
+    uint64_t shared_used_bytes = 0;
+    uint64_t shared_total_bytes = 0;
+    bool has_sensors = false;
+    int32_t temperature_c = -1;
+    int32_t core_clock_mhz = -1;
+    int32_t mem_clock_mhz = -1;
+    int32_t fan_rpm = -1;
+    int32_t fan_percent = -1;
+    std::string sensor_source;
+};
+class GpuMonitor {
+public:
+    GpuMonitor();
+    ~GpuMonitor();
+    GpuMonitor(const GpuMonitor&) = delete;
+    GpuMonitor& operator=(const GpuMonitor&) = delete;
+    GpuLiveMetrics Sample(bool include_sensors);
+private:
+    struct Impl;
+    Impl* impl_ = nullptr;
+};
+}  // namespace taskbai

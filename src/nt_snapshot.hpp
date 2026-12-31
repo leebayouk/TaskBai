@@ -1,0 +1,69 @@
+#pragma once
+#include "gpu_monitor.hpp"
+#include <atomic>
+#include <condition_variable>
+#include <cstdint>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <unordered_map>
+#include <vector>
+namespace taskbai {
+inline constexpr size_t kHistoryLength = 60;
+struct ProcessEntry {
+    uint32_t pid = 0; uint32_t parent_pid = 0; uint32_t session_id = 0; uint32_t thread_count = 0; uint32_t handle_count = 0;
+    int32_t base_priority = 0; int64_t create_time = 0; std::string name; double cpu_percent = 0.0;
+    uint64_t working_set_bytes = 0; uint64_t private_bytes = 0; uint64_t pagefile_bytes = 0;
+    double io_read_bps = 0.0; double io_write_bps = 0.0;
+};
+struct MemorySummary {
+    uint64_t total_phys_bytes = 0; uint64_t avail_phys_bytes = 0; uint64_t used_phys_bytes = 0;
+    uint64_t total_commit_bytes = 0; uint64_t used_commit_bytes = 0; double memory_load_percent = 0.0;
+};
+struct SystemSnapshot {
+    uint64_t sequence = 0; double total_cpu_percent = 0.0; uint32_t cpu_current_mhz = 0;
+    uint32_t total_processes = 0; uint32_t total_threads = 0; uint32_t total_handles = 0;
+    MemorySummary memory{}; GpuLiveMetrics gpu{};
+    std::vector<double> core_cpu_percent; std::vector<ProcessEntry> processes;
+    std::vector<float> cpu_history; std::vector<float> ram_history; std::vector<float> gpu_history; std::vector<float> vram_history;
+};
+class SnapshotEngine {
+public:
+    SnapshotEngine();
+    ~SnapshotEngine();
+    SnapshotEngine(const SnapshotEngine&) = delete;
+    SnapshotEngine& operator=(const SnapshotEngine&) = delete;
+    bool Start(uint32_t interval_ms = 1000, void* notify_event_handle = nullptr);
+    void Stop();
+    void SetIntervalMs(uint32_t interval_ms);
+    uint32_t IntervalMs() const noexcept { return interval_ms_.load(); }
+    void SetPaused(bool paused);
+    bool IsPaused() const noexcept { return paused_.load(); }
+    void SetWindowMinimized(bool minimized);
+    void SetGpuPollingScope(bool poll_gpu, bool poll_sensors);
+    void RequestImmediateRefresh();
+    std::shared_ptr<const SystemSnapshot> LatestSnapshot() const;
+private:
+    struct PrevProcSample { int64_t create_time = 0; uint64_t cpu_time_100ns = 0; uint64_t read_bytes = 0; uint64_t write_bytes = 0; };
+    struct PrevCoreSample { uint64_t idle_time = 0; uint64_t kernel_time = 0; uint64_t user_time = 0; };
+    void WorkerLoop();
+    void CollectOnce();
+    using NtQuerySystemInformationFn = long(__stdcall*)(unsigned long, void*, unsigned long, unsigned long*);
+    NtQuerySystemInformationFn nt_query_system_info_ = nullptr;
+    uint32_t logical_cpu_count_ = 1;
+    void* notify_event_ = nullptr;
+    std::atomic<bool> running_{false}; std::atomic<bool> paused_{false}; std::atomic<bool> minimized_{false};
+    std::atomic<bool> poll_gpu_{false}; std::atomic<bool> poll_sensors_{false}; std::atomic<uint32_t> interval_ms_{1000};
+    bool refresh_requested_ = false;
+    mutable std::mutex wake_mutex_; std::condition_variable wake_cv_; std::thread worker_;
+    mutable std::mutex snapshot_mutex_; std::shared_ptr<const SystemSnapshot> latest_snapshot_;
+    std::vector<uint8_t> proc_buffer_;
+    std::unordered_map<uint32_t, PrevProcSample> prev_procs_;
+    std::vector<PrevCoreSample> prev_cores_;
+    uint64_t prev_qpc_ = 0; uint64_t qpc_freq_ = 1; uint64_t sequence_ = 0;
+    std::vector<float> cpu_history_; std::vector<float> ram_history_; std::vector<float> gpu_history_; std::vector<float> vram_history_;
+    GpuLiveMetrics last_gpu_{};
+    std::unique_ptr<GpuMonitor> gpu_monitor_;
+};
+}  // namespace taskbai

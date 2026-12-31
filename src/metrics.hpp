@@ -1,0 +1,12 @@
+#pragma once
+#include <cstdint>
+#include <string>
+#include <string_view>
+namespace taskbai {
+double ComputeProcessCpuPercent(uint64_t proc_time_delta_100ns, uint64_t total_system_time_delta_100ns);
+double ComputeCoreCpuPercent(uint64_t idle_delta, uint64_t kernel_delta, uint64_t user_delta);
+double ComputeBytesPerSec(uint64_t bytes_delta, double elapsed_seconds);
+std::string FormatBytes(uint64_t bytes);
+std::string FormatBytesPerSec(double bytes_per_sec);
+bool ContainsIgnoreCaseAscii(std::string_view haystack, std::string_view needle);
+}  // namespace taskbai
