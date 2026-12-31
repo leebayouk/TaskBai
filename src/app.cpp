@@ -799,7 +799,7 @@ void Application::DrawPerformanceTab(const SystemSnapshot* snap) {
         : ImVec4(0.42f, 0.78f, 0.98f, 1.0f);
 
     // CPU Card
-    ImGui::BeginChild("##PerfCpuCard", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borderss | ImGuiChildFlags_AutoResizeY);
+    ImGui::BeginChild("##PerfCpuCard", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
     ImGui::TextColored(accent, "CPU");
     ImGui::SameLine(0.0f, 12.0f);
     ImGui::Text("%.1f%%", snap->total_cpu_percent);
@@ -829,7 +829,7 @@ void Application::DrawPerformanceTab(const SystemSnapshot* snap) {
     ImGui::Spacing();
 
     // Memory Card
-    ImGui::BeginChild("##PerfRamCard", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borderss | ImGuiChildFlags_AutoResizeY);
+    ImGui::BeginChild("##PerfRamCard", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
     ImGui::TextColored(accent, "Memory");
     ImGui::SameLine(0.0f, 12.0f);
     ImGui::Text("%s / %s (%.1f%%)",
@@ -849,7 +849,7 @@ void Application::DrawPerformanceTab(const SystemSnapshot* snap) {
     ImGui::Spacing();
 
     // GPU Card
-    ImGui::BeginChild("##PerfGpuCard", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borderss | ImGuiChildFlags_AutoResizeY);
+    ImGui::BeginChild("##PerfGpuCard", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
     if (snap->gpu.available) {
         ImGui::TextColored(accent, "Graphics");
         ImGui::SameLine(0.0f, 12.0f);
@@ -960,7 +960,7 @@ void Application::DrawHardwareTab(const SystemSnapshot* snap) {
 
     // Row 2: Motherboard & BIOS + Memory
     const auto& sb = hardware_profile_.smbios;
-    ImGui::BeginChild("##HwBoardCard", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borderss | ImGuiChildFlags_AutoResizeY);
+    ImGui::BeginChild("##HwBoardCard", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
     ImGui::TextColored(accent, "Motherboard & BIOS");
     ImGui::Separator();
     if (ImGui::BeginTable("##BoardKv", 2, ImGuiTableFlags_SizingStretchProp)) {
@@ -980,7 +980,7 @@ void Application::DrawHardwareTab(const SystemSnapshot* snap) {
     ImGui::Spacing();
 
     // Row 3: Memory Sticks + Storage Drives side by side
-    ImGui::BeginChild("##HwRamCard", ImVec2(half_w, 0.0f), ImGuiChildFlags_Borderss | ImGuiChildFlags_AutoResizeY);
+    ImGui::BeginChild("##HwRamCard", ImVec2(half_w, 0.0f), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
     ImGui::TextColored(accent, "Memory (%u / %u Slots)", sb.populated_memory_slots, sb.total_memory_slots);
     ImGui::Separator();
     if (sb.memory_sticks.empty()) {
@@ -1008,7 +1008,7 @@ void Application::DrawHardwareTab(const SystemSnapshot* snap) {
 
     ImGui::SameLine(0.0f, 10.0f);
 
-    ImGui::BeginChild("##HwDiskCard", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borderss | ImGuiChildFlags_AutoResizeY);
+    ImGui::BeginChild("##HwDiskCard", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
     ImGui::TextColored(accent, "Storage Drives");
     ImGui::Separator();
     if (hardware_profile_.drives.empty()) {
@@ -1120,7 +1120,7 @@ void Application::DrawInspectorTab() {
     }
 
     ImGui::Spacing();
-    ImGui::BeginChild("##InspectSummary", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borderss | ImGuiChildFlags_AutoResizeY);
+    ImGui::BeginChild("##InspectSummary", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
     if (ImGui::BeginTable("##InspectKv", 2, ImGuiTableFlags_SizingStretchProp)) {
         ImGui::TableSetupColumn("Key", ImGuiTableColumnFlags_WidthFixed, 118.0f);
         ImGui::TableSetupColumn("Val", ImGuiTableColumnFlags_WidthStretch);
@@ -1242,7 +1242,7 @@ void Application::DrawSettingsTab() {
         : ImVec4(0.42f, 0.78f, 0.98f, 1.0f);
 
     // Appearance Card
-    ImGui::BeginChild("##SetAppearance", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borderss | ImGuiChildFlags_AutoResizeY);
+    ImGui::BeginChild("##SetAppearance", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
     ImGui::TextColored(accent, "Appearance");
     ImGui::Separator();
     if (ImGui::RadioButton("OLED Dark (True Black)", theme_mode_ == ThemeMode::OledDark)) SetTheme(ThemeMode::OledDark, true);
@@ -1253,7 +1253,7 @@ void Application::DrawSettingsTab() {
     ImGui::Spacing();
 
     // IFEO Card
-    ImGui::BeginChild("##SetIfeo", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borderss | ImGuiChildFlags_AutoResizeY);
+    ImGui::BeginChild("##SetIfeo", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
     ImGui::TextColored(accent, "Default Task Manager Replacement");
     ImGui::Separator();
 
@@ -1322,7 +1322,7 @@ void Application::DrawSettingsTab() {
     ImGui::Spacing();
 
     // Runtime Card
-    ImGui::BeginChild("##SetRuntime", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borderss | ImGuiChildFlags_AutoResizeY);
+    ImGui::BeginChild("##SetRuntime", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
     ImGui::TextColored(accent, "Runtime");
     ImGui::Separator();
     ImGui::TextDisabled("Version %s   |   Elevated: %s   |   SeDebug: %s   |   IFEO Launch: %s",
