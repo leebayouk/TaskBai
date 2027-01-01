@@ -59,17 +59,17 @@ void ApplyImGuiTheme(ThemeMode mode, float out_clear_color[4]) {
 
     ImVec4* c = style.Colors;
     if (mode == ThemeMode::Light) {
-        out_clear_color[0] = 1.000f; out_clear_color[1] = 1.000f; out_clear_color[2] = 1.000f; out_clear_color[3] = 1.000f;
-        c[ImGuiCol_WindowBg] = ImVec4(1.000f, 1.000f, 1.000f, 1.00f);
-        c[ImGuiCol_ChildBg] = ImVec4(0.980f, 0.982f, 0.986f, 1.00f);
-        c[ImGuiCol_Border] = ImVec4(0.840f, 0.848f, 0.860f, 1.00f);
+        out_clear_color[0] = 0.957f; out_clear_color[1] = 0.965f; out_clear_color[2] = 0.976f; out_clear_color[3] = 1.000f;
+        c[ImGuiCol_WindowBg] = ImVec4(0.957f, 0.965f, 0.976f, 1.00f);
+        c[ImGuiCol_ChildBg] = ImVec4(1.000f, 1.000f, 1.000f, 1.00f);
+        c[ImGuiCol_Border] = ImVec4(0.875f, 0.890f, 0.914f, 1.00f);
         c[ImGuiCol_PopupBg] = ImVec4(1.000f, 1.000f, 1.000f, 0.99f);
-        c[ImGuiCol_FrameBg] = ImVec4(0.955f, 0.960f, 0.968f, 1.00f);
-        c[ImGuiCol_FrameBgHovered] = ImVec4(0.915f, 0.935f, 0.965f, 1.00f);
-        c[ImGuiCol_FrameBgActive] = ImVec4(0.865f, 0.905f, 0.955f, 1.00f);
-        c[ImGuiCol_Button] = ImVec4(0.935f, 0.940f, 0.948f, 1.00f);
-        c[ImGuiCol_ButtonHovered] = ImVec4(0.885f, 0.930f, 0.985f, 1.00f);
-        c[ImGuiCol_ButtonActive] = ImVec4(0.790f, 0.885f, 0.980f, 1.00f);
+        c[ImGuiCol_FrameBg] = ImVec4(0.945f, 0.955f, 0.968f, 1.00f);
+        c[ImGuiCol_FrameBgHovered] = ImVec4(0.905f, 0.928f, 0.958f, 1.00f);
+        c[ImGuiCol_FrameBgActive] = ImVec4(0.855f, 0.898f, 0.948f, 1.00f);
+        c[ImGuiCol_Button] = ImVec4(0.938f, 0.948f, 0.962f, 1.00f);
+        c[ImGuiCol_ButtonHovered] = ImVec4(0.885f, 0.925f, 0.972f, 1.00f);
+        c[ImGuiCol_ButtonActive] = ImVec4(0.805f, 0.885f, 0.965f, 1.00f);
         c[ImGuiCol_Header] = ImVec4(0.800f, 0.910f, 1.000f, 1.00f);
         c[ImGuiCol_HeaderHovered] = ImVec4(0.898f, 0.953f, 1.000f, 1.00f);
         c[ImGuiCol_HeaderActive] = ImVec4(0.735f, 0.875f, 0.995f, 1.00f);
@@ -166,7 +166,7 @@ void ApplyImGuiTheme(ThemeMode mode, float out_clear_color[4]) {
 ThemeMode LoadSavedThemeMode() {
     HKEY key = nullptr;
     if (RegOpenKeyExW(HKEY_CURRENT_USER, kPrefsSubkey, 0, KEY_QUERY_VALUE, &key) != ERROR_SUCCESS) {
-        return ThemeMode::OledDark;
+        return ThemeMode::Light;
     }
     DWORD value = 0, type = 0, size = sizeof(value);
     const LONG res = RegQueryValueExW(key, kThemeValueName, nullptr, &type, reinterpret_cast<LPBYTE>(&value), &size);
@@ -175,7 +175,7 @@ ThemeMode LoadSavedThemeMode() {
         if (value == static_cast<DWORD>(ThemeMode::Slate)) return ThemeMode::Slate;
         if (value == static_cast<DWORD>(ThemeMode::Light)) return ThemeMode::Light;
     }
-    return ThemeMode::OledDark;
+    return ThemeMode::Light;
 }
 
 void SaveThemeMode(ThemeMode mode) {

@@ -156,6 +156,7 @@ private:
     std::vector<uint8_t> proc_buffer_;
     std::unordered_map<uint32_t, PrevProcSample> prev_procs_;
     std::unordered_map<uint32_t, CachedDesc> desc_cache_;
+    std::unordered_map<uint32_t, std::string> app_windows_;
     std::vector<PrevCoreSample> prev_cores_;
     uint64_t prev_net_in_ = 0;
     uint64_t prev_net_out_ = 0;

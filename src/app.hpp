@@ -18,10 +18,10 @@
 
 #include <atomic>
 #include <cstdint>
-#include <mutex>
-#include <thread>
 #include <memory>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <unordered_set>
 #include <vector>
 
@@ -30,12 +30,22 @@ struct ImFont;
 namespace taskbai {
 
 enum class ActiveTab {
-    Processes = 0,
+    Dashboard = 0,
+    Processes,
     Performance,
     Hardware,
     Services,
     Startup,
     Settings
+};
+
+enum class PerfFocus {
+    All = 0,
+    Cpu,
+    Memory,
+    Disk,
+    Network,
+    Gpu
 };
 
 enum class ProcessFilterMode {
@@ -101,7 +111,6 @@ private:
         size_t proc_index = 0;
         uint32_t depth = 0;
 
-        // Populated for AppCluster (summed multi-instance parent row)
         std::string cluster_key;
         std::string cluster_label;
         double sum_cpu = 0.0;
@@ -117,13 +126,16 @@ private:
     };
 
     void SetTheme(ThemeMode mode, bool persist);
+    void SwitchTab(ActiveTab tab);
     void RebuildFontsForDpi(uint32_t dpi);
     void SyncPollingScope();
     void HandleKeyboardShortcuts(const SystemSnapshot* snap);
     bool UpdateSmoothMeters(const SystemSnapshot* snap);
     void RenderFrame();
     void DrawTitleBar(const SystemSnapshot* snap);
-    void DrawNavBar(const SystemSnapshot* snap);
+    void DrawSidebar(const SystemSnapshot* snap);
+    void DrawActionToolbar(const SystemSnapshot* snap);
+    void DrawDashboardTab(const SystemSnapshot* snap);
     void DrawProcessesTab(const SystemSnapshot* snap);
     void DrawPerformanceTab(const SystemSnapshot* snap);
     void DrawHardwareTab(const SystemSnapshot* snap);
@@ -150,8 +162,9 @@ private:
 
     IconCache icon_cache_;
     ImFont* font_bold_ = nullptr;
-    ThemeMode theme_mode_ = ThemeMode::OledDark;
-    float clear_color_[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    ImFont* font_hero_ = nullptr;
+    ThemeMode theme_mode_ = ThemeMode::Light;
+    float clear_color_[4] = {0.957f, 0.965f, 0.976f, 1.0f};
     IfeoStatus ifeo_status_{};
 
     float smooth_cpu_ = 0.0f;
@@ -165,7 +178,6 @@ private:
 
     bool services_loaded_ = false;
     std::vector<ServiceEntry> service_items_;
-    char service_filter_buf_[128]{};
     ServiceFilterMode service_filter_mode_ = ServiceFilterMode::All;
     std::string service_message_;
     bool service_ok_ = true;
@@ -178,14 +190,17 @@ private:
 
     bool startup_loaded_ = false;
     std::vector<StartupItem> startup_items_;
-    char startup_filter_buf_[128]{};
     StartupFilterMode startup_filter_mode_ = StartupFilterMode::All;
     std::string startup_message_;
     bool startup_ok_ = true;
 
     bool imgui_initialized_ = false;
     bool occluded_ = false;
-    ActiveTab active_tab_ = ActiveTab::Processes;
+    ActiveTab active_tab_ = ActiveTab::Dashboard;
+    PerfFocus perf_focus_ = PerfFocus::All;
+    bool sidebar_collapsed_ = false;
+    bool perf_nav_expanded_ = true;
+
     bool tree_view_ = false;
     bool apps_expanded_ = true;
     bool bg_expanded_ = true;
@@ -200,6 +215,10 @@ private:
     ProcessSortColumn sort_column_ = ProcessSortColumn::Name;
     bool sort_ascending_ = true;
     uint64_t cached_sequence_ = 0;
+    uint64_t dash_cached_sequence_ = 0;
+    std::vector<size_t> dash_top_indices_;
+    std::vector<size_t> filtered_service_indices_;
+    std::vector<size_t> filtered_startup_indices_;
     uint64_t last_tray_sequence_ = 0;
     bool rows_dirty_ = true;
     uint32_t app_count_ = 0;

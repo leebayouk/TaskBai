@@ -29,10 +29,19 @@ std::string TrimSpaces(std::string s) {
 void QueryCpuClocks(uint32_t& out_max_mhz, uint32_t& out_cur_mhz) {
     SYSTEM_INFO si{}; GetSystemInfo(&si);
     const DWORD count = si.dwNumberOfProcessors > 0 ? si.dwNumberOfProcessors : 1;
-    std::vector<ProcessorPowerInfo> info(count);
-    if (CallNtPowerInformation(ProcessorInformation, nullptr, 0, info.data(), static_cast<ULONG>(info.size() * sizeof(ProcessorPowerInfo))) == 0) {
+    ProcessorPowerInfo stack_buf[64]{};
+    std::vector<ProcessorPowerInfo> heap_buf;
+    ProcessorPowerInfo* ptr = stack_buf;
+    if (count > 64) {
+        heap_buf.resize(count);
+        ptr = heap_buf.data();
+    }
+    if (CallNtPowerInformation(ProcessorInformation, nullptr, 0, ptr, static_cast<ULONG>(count * sizeof(ProcessorPowerInfo))) == 0) {
         uint32_t max_m = 0, cur_m = 0;
-        for (const auto& p : info) { if (p.MaxMhz > max_m) max_m = p.MaxMhz; if (p.CurrentMhz > cur_m) cur_m = p.CurrentMhz; }
+        for (DWORD i = 0; i < count; ++i) {
+            if (ptr[i].MaxMhz > max_m) max_m = ptr[i].MaxMhz;
+            if (ptr[i].CurrentMhz > cur_m) cur_m = ptr[i].CurrentMhz;
+        }
         out_max_mhz = max_m; out_cur_mhz = cur_m;
     }
 }

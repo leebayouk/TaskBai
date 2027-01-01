@@ -40,6 +40,7 @@ public:
 
     void SetTitleBarHeight(int height_px) noexcept { title_bar_height_ = height_px; }
     void SetTitleBarButtonsWidth(int width_px) noexcept { title_bar_buttons_width_ = width_px; }
+    void SetTitleBarInteractiveSpan(int left_px, int right_px) noexcept { title_interactive_left_ = left_px; title_interactive_right_ = right_px; }
 
     void ToggleMaximize() const;
     void Minimize();
@@ -74,6 +75,8 @@ private:
     bool dwm_native_round_ = false;
     int title_bar_height_ = 40;
     int title_bar_buttons_width_ = 160;
+    int title_interactive_left_ = 0;
+    int title_interactive_right_ = 0;
 };
 
 }  // namespace taskbai

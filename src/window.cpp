@@ -11,9 +11,9 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM,
 
 namespace taskbai {
 namespace {
-constexpr int kDefaultWidth = 1180;
-constexpr int kDefaultHeight = 720;
-constexpr int kMinWidth = 840;
+constexpr int kDefaultWidth = 1260;
+constexpr int kDefaultHeight = 760;
+constexpr int kMinWidth = 920;
 constexpr int kMinHeight = 520;
 constexpr int kResizeBorder = 6;
 
@@ -379,6 +379,10 @@ LRESULT AppWindow::HandleNcHitTest(HWND hwnd, LPARAM lparam) const {
     const int rel_x = pt.x - rc.left;
     const int width = rc.right - rc.left;
     if (rel_y >= 0 && rel_y < title_bar_height_ && rel_x < (width - title_bar_buttons_width_)) {
+        if (title_interactive_right_ > title_interactive_left_ &&
+            rel_x >= title_interactive_left_ && rel_x <= title_interactive_right_) {
+            return HTCLIENT;
+        }
         return HTCAPTION;
     }
     return HTCLIENT;

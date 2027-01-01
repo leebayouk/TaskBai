@@ -355,14 +355,15 @@ void SnapshotEngine::CollectOnce(bool tray_only) {
         proc_buffer_.resize(next_size);
     }
 
-    std::unordered_map<uint32_t, std::string> app_windows;
-    EnumWindows(&EnumAppWindowsProc, reinterpret_cast<LPARAM>(&app_windows));
+    app_windows_.clear();
+    EnumWindows(&EnumAppWindowsProc, reinterpret_cast<LPARAM>(&app_windows_));
 
     const auto pid_net_bytes = net_etw_.DrainBytes();
     snap->etw_net_active = net_etw_.IsActive();
     std::unordered_map<uint32_t, PrevProcSample> next_prev_procs;
     int desc_budget = 16;  // Resolve up to 16 new FileDescriptions per snapshot so startup stays instant
 
+    snap->processes.reserve(prev_procs_.size() + 16u);
     if (proc_status == kStatusSuccess && proc_buffer_.size() >= sizeof(NtSystemProcessInformation)) {
         size_t offset = 0, visited = 0;
         while (visited < 16384 && offset + sizeof(NtSystemProcessInformation) <= proc_buffer_.size()) {
@@ -382,8 +383,8 @@ void SnapshotEngine::CollectOnce(bool tray_only) {
             else if (spi->ImageName.Buffer != nullptr && spi->ImageName.Length > 0) entry.name = WideToUtf8(spi->ImageName.Buffer, spi->ImageName.Length / sizeof(wchar_t));
             else entry.name = "System";
 
-            auto win_it = app_windows.find(entry.pid);
-            if (entry.pid != 0 && win_it != app_windows.end()) {
+            auto win_it = app_windows_.find(entry.pid);
+            if (entry.pid != 0 && win_it != app_windows_.end()) {
                 entry.is_app = true;
                 entry.display_name = win_it->second;
             } else {
