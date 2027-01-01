@@ -42,7 +42,6 @@ UserPrefs LoadUserPrefs() {
     }
     if (ReadDword(key, L"WinMaximized", v)) p.win_maximized = (v != 0);
     if (ReadDword(key, L"DetailedColumns", v)) p.detailed_process_columns = (v != 0);
-    if (ReadDword(key, L"LastTab", v)) p.last_tab = v;
 
     p.minimize_to_tray = true;
     p.show_heat_tint = true;
@@ -68,7 +67,6 @@ void SaveUserPrefs(const UserPrefs& p) {
     }
     WriteDword(key, L"WinMaximized", p.win_maximized ? 1u : 0u);
     WriteDword(key, L"DetailedColumns", p.detailed_process_columns ? 1u : 0u);
-    WriteDword(key, L"LastTab", p.last_tab);
 
     RegCloseKey(key);
 }

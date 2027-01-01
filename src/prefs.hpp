@@ -14,7 +14,6 @@ struct UserPrefs {
 
     bool minimize_to_tray = true;
     bool detailed_process_columns = false;
-    uint32_t last_tab = 0;
     bool show_heat_tint = true;
 };
 

@@ -7,6 +7,7 @@
 
 #include <windows.h>
 #include <shellapi.h>
+#include <shlobj.h>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -552,6 +553,23 @@ LoadedFonts LoadUiFonts(float base_px) {
     return out;
 }
 
+std::string ResolveImGuiIniPath() {
+    PWSTR appdata = nullptr;
+    if (FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &appdata)) || appdata == nullptr) {
+        return {};
+    }
+    std::wstring dir = std::wstring(appdata) + L"\\TaskBai";
+    CoTaskMemFree(appdata);
+    CreateDirectoryW(dir.c_str(), nullptr);
+
+    const std::wstring full_w = dir + L"\\layout.ini";
+    const int needed = WideCharToMultiByte(CP_UTF8, 0, full_w.data(), static_cast<int>(full_w.size()), nullptr, 0, nullptr, nullptr);
+    if (needed <= 0) return {};
+    std::string out(static_cast<size_t>(needed), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, full_w.data(), static_cast<int>(full_w.size()), out.data(), needed, nullptr, nullptr);
+    return out;
+}
+
 }  // namespace
 
 Application::Application(
@@ -574,9 +592,7 @@ Application::Application(
       wake_event_(wake_event_handle) {
     theme_mode_ = LoadSavedThemeMode();
     ifeo_status_ = QueryIfeoStatus();
-    if (prefs_.last_tab <= static_cast<uint32_t>(ActiveTab::Settings)) {
-        active_tab_ = static_cast<ActiveTab>(prefs_.last_tab);
-    }
+    active_tab_ = ActiveTab::Dashboard;
     SyncPollingScope();
 }
 
@@ -589,7 +605,8 @@ bool Application::InitializeImGui() {
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
-    io.IniFilename = nullptr;
+    ini_path_ = ResolveImGuiIniPath();
+    io.IniFilename = ini_path_.empty() ? nullptr : ini_path_.c_str();
     io.ConfigMemoryCompactTimer = 15.0f;
 
     const LoadedFonts fonts = LoadUiFonts(15.0f * (static_cast<float>(window_.CurrentDpi()) / 96.0f));
@@ -616,11 +633,13 @@ void Application::ShutdownImGui() {
     if (service_worker_.joinable()) service_worker_.join();
     if (inspector_worker_.joinable()) inspector_worker_.join();
     window_.CaptureGeometry(prefs_);
-    prefs_.last_tab = static_cast<uint32_t>(active_tab_);
     SaveUserPrefs(prefs_);
 
     icon_cache_.Shutdown();
     if (!imgui_initialized_) return;
+    if (!ini_path_.empty()) {
+        ImGui::SaveIniSettingsToDisk(ini_path_.c_str());
+    }
     ImGui_ImplDX11_Shutdown();
     ImGui_ImplWin32_Shutdown();
     ImGui::DestroyContext();

@@ -228,6 +228,7 @@ private:
     std::thread inspector_worker_;
 
     bool imgui_initialized_ = false;
+    std::string ini_path_;
     bool occluded_ = false;
     ActiveTab active_tab_ = ActiveTab::Dashboard;
     PerfFocus perf_focus_ = PerfFocus::All;
