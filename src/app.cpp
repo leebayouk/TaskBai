@@ -66,13 +66,33 @@ void DrawFixedBadge(const char* text, float fixed_w, float fixed_h, const ImVec4
     const ImVec2 pos = ImGui::GetCursorScreenPos();
     const ImVec2 txt_sz = ImGui::CalcTextSize(text);
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(pos, ImVec2(pos.x + fixed_w, pos.y + fixed_h), ImGui::GetColorU32(bg_col), 5.0f);
+    const ImVec2 p1(pos.x + fixed_w, pos.y + fixed_h);
+    dl->AddRectFilled(pos, p1, ImGui::GetColorU32(bg_col), 5.0f);
+    dl->PushClipRect(ImVec2(pos.x + 2.0f, pos.y), ImVec2(std::max(pos.x + 2.0f, p1.x - 2.0f), p1.y), true);
     dl->AddText(
         ImVec2(pos.x + (fixed_w - txt_sz.x) * 0.5f, pos.y + (fixed_h - txt_sz.y) * 0.5f),
         ImGui::GetColorU32(text_col),
         text
     );
+    dl->PopClipRect();
     ImGui::Dummy(ImVec2(fixed_w, fixed_h));
+}
+
+void DrawAlignedTableHeader(const char* id, const char* label, int align) {
+    const ImVec2 cell_scr = ImGui::GetCursorScreenPos();
+    const float cell_w = ImGui::GetContentRegionAvail().x;
+    ImGui::TableHeader(id);
+    const ImVec2 txt_sz = ImGui::CalcTextSize(label);
+    float x = cell_scr.x;
+    if (align == 1 && cell_w > txt_sz.x) {
+        x += (cell_w - txt_sz.x) * 0.5f;
+    } else if (align == 2 && cell_w > txt_sz.x) {
+        x += (cell_w - txt_sz.x);
+    }
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->PushClipRect(ImVec2(cell_scr.x, cell_scr.y - 2.0f), ImVec2(cell_scr.x + std::max(0.0f, cell_w), cell_scr.y + txt_sz.y + 4.0f), true);
+    dl->AddText(ImVec2(std::floor(x), cell_scr.y), ImGui::GetColorU32(ImGuiCol_Text), label);
+    dl->PopClipRect();
 }
 
 void DrawKeyValueRow(const char* label, const std::string& value) {
@@ -1569,16 +1589,31 @@ void Application::DrawDashboardTab(const SystemSnapshot* snap) {
         const ImVec4 bg_pill_fg = light ? ImVec4(0.32f, 0.36f, 0.42f, 1.00f) : ImVec4(0.68f, 0.72f, 0.78f, 1.00f);
 
         ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(7.0f, 4.0f));
-        if (ImGui::BeginTable("##DashProcTable", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0.0f, 0.0f))) {
+        constexpr ImGuiTableFlags dash_tbl_flags =
+            ImGuiTableFlags_Resizable |
+            ImGuiTableFlags_RowBg |
+            ImGuiTableFlags_BordersInnerH |
+            ImGuiTableFlags_BordersInnerV |
+            ImGuiTableFlags_ScrollY |
+            ImGuiTableFlags_SizingFixedFit;
+        if (ImGui::BeginTable("##DashProcTable", 7, dash_tbl_flags, ImVec2(0.0f, 0.0f))) {
             ImGui::TableSetupScrollFreeze(0, 1);
             ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch);
             ImGui::TableSetupColumn("Type", ImGuiTableColumnFlags_WidthFixed, 92.0f);
-            ImGui::TableSetupColumn("CPU", ImGuiTableColumnFlags_WidthFixed, 54.0f);
-            ImGui::TableSetupColumn("Memory", ImGuiTableColumnFlags_WidthFixed, 76.0f);
-            ImGui::TableSetupColumn("Disk", ImGuiTableColumnFlags_WidthFixed, 66.0f);
-            ImGui::TableSetupColumn("GPU", ImGuiTableColumnFlags_WidthFixed, 46.0f);
-            ImGui::TableSetupColumn("Action", ImGuiTableColumnFlags_WidthFixed, 54.0f);
-            ImGui::TableHeadersRow();
+            ImGui::TableSetupColumn("CPU", ImGuiTableColumnFlags_WidthFixed, 58.0f);
+            ImGui::TableSetupColumn("Memory", ImGuiTableColumnFlags_WidthFixed, 78.0f);
+            ImGui::TableSetupColumn("Disk", ImGuiTableColumnFlags_WidthFixed, 68.0f);
+            ImGui::TableSetupColumn("GPU", ImGuiTableColumnFlags_WidthFixed, 48.0f);
+            ImGui::TableSetupColumn("Action", ImGuiTableColumnFlags_WidthFixed, 58.0f);
+
+            ImGui::TableNextRow(ImGuiTableRowFlags_Headers);
+            ImGui::TableNextColumn(); DrawAlignedTableHeader("##dh_name", "Name", 0);
+            ImGui::TableNextColumn(); DrawAlignedTableHeader("##dh_type", "Type", 1);
+            ImGui::TableNextColumn(); DrawAlignedTableHeader("##dh_cpu", "CPU", 2);
+            ImGui::TableNextColumn(); DrawAlignedTableHeader("##dh_mem", "Memory", 2);
+            ImGui::TableNextColumn(); DrawAlignedTableHeader("##dh_dsk", "Disk", 2);
+            ImGui::TableNextColumn(); DrawAlignedTableHeader("##dh_gpu", "GPU", 2);
+            ImGui::TableNextColumn(); DrawAlignedTableHeader("##dh_act", "Action", 1);
 
             constexpr float kDashRowH = 30.0f;
             constexpr float kSelH = 22.0f;
@@ -1608,11 +1643,16 @@ void Application::DrawDashboardTab(const SystemSnapshot* snap) {
                 ImGui::SetCursorPosY(cs.y + text_off_y);
                 ImGui::TextUnformatted(p.display_name.c_str());
 
-                // Uniform fixed-width Type badge (both App & Background cleanly aligned)
+                // Centered uniform Type badge matching centered Type header
                 ImGui::TableNextColumn();
-                ImGui::SetCursorPosY(ImGui::GetCursorPosY() + (kSelH - 20.0f) * 0.5f);
-                if (p.is_app) DrawFixedBadge("App", 78.0f, 20.0f, ok_bg, ok_fg);
-                else DrawFixedBadge("Background", 78.0f, 20.0f, bg_pill_bg, bg_pill_fg);
+                {
+                    const float avail_w = ImGui::GetContentRegionAvail().x;
+                    const float bw = std::min(78.0f, std::max(28.0f, avail_w));
+                    const float off_x = std::max(0.0f, (avail_w - bw) * 0.5f);
+                    ImGui::SetCursorPos(ImVec2(ImGui::GetCursorPosX() + off_x, ImGui::GetCursorPosY() + (kSelH - 20.0f) * 0.5f));
+                    if (p.is_app) DrawFixedBadge("App", bw, 20.0f, ok_bg, ok_fg);
+                    else DrawFixedBadge("Background", bw, 20.0f, bg_pill_bg, bg_pill_fg);
+                }
 
                 char buf[24]{};
                 ImGui::TableNextColumn();
@@ -1633,14 +1673,20 @@ void Application::DrawDashboardTab(const SystemSnapshot* snap) {
                 std::snprintf(buf, sizeof(buf), "%.0f%%", p.gpu_percent);
                 RightAlignedText(buf);
 
+                // Centered End button matching centered Action header
                 ImGui::TableNextColumn();
-                ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4.0f, 1.0f));
-                ImGui::SetCursorPosY(ImGui::GetCursorPosY() + (kSelH - 20.0f) * 0.5f);
-                if (ImGui::Button("End", ImVec2(44.0f, 20.0f))) {
-                    SetStatusBanner(TerminateTargetProcess(p.pid));
-                    snapshot_engine_.RequestImmediateRefresh();
+                {
+                    const float avail_w = ImGui::GetContentRegionAvail().x;
+                    const float end_w = std::min(44.0f, std::max(28.0f, avail_w));
+                    const float off_x = std::max(0.0f, (avail_w - end_w) * 0.5f);
+                    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4.0f, 1.0f));
+                    ImGui::SetCursorPos(ImVec2(ImGui::GetCursorPosX() + off_x, ImGui::GetCursorPosY() + (kSelH - 20.0f) * 0.5f));
+                    if (ImGui::Button("End", ImVec2(end_w, 20.0f))) {
+                        SetStatusBanner(TerminateTargetProcess(p.pid));
+                        snapshot_engine_.RequestImmediateRefresh();
+                    }
+                    ImGui::PopStyleVar();
                 }
-                ImGui::PopStyleVar();
                 ImGui::PopID();
             }
             ImGui::EndTable();
@@ -2706,7 +2752,12 @@ void Application::DrawServicesTab() {
         ImGui::TableSetupColumn("PID", ImGuiTableColumnFlags_WidthFixed, 64.0f);
         ImGui::TableSetupColumn("Controls", ImGuiTableColumnFlags_WidthFixed, 158.0f);
         ImGui::TableSetupColumn("Description", ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        ImGui::TableNextRow(ImGuiTableRowFlags_Headers);
+        ImGui::TableNextColumn(); DrawAlignedTableHeader("##sh_name", "Service Name", 0);
+        ImGui::TableNextColumn(); DrawAlignedTableHeader("##sh_stat", "Status", 0);
+        ImGui::TableNextColumn(); DrawAlignedTableHeader("##sh_pid", "PID", 2);
+        ImGui::TableNextColumn(); DrawAlignedTableHeader("##sh_ctrl", "Controls", 0);
+        ImGui::TableNextColumn(); DrawAlignedTableHeader("##sh_desc", "Description", 0);
 
         filtered_service_indices_.clear();
         filtered_service_indices_.reserve(service_items_.size());

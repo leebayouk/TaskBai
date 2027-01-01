@@ -3,6 +3,7 @@
 #include "single_instance.hpp"
 #include <dwmapi.h>
 #include <windowsx.h>
+#include <algorithm>
 #undef IsMinimized
 #undef IsMaximized
 #include "imgui_impl_win32.h"
@@ -13,8 +14,8 @@ namespace taskbai {
 namespace {
 constexpr int kDefaultWidth = 1260;
 constexpr int kDefaultHeight = 760;
-constexpr int kMinWidth = 920;
-constexpr int kMinHeight = 520;
+constexpr int kMinWidth = 1080;
+constexpr int kMinHeight = 680;
 constexpr int kResizeBorder = 6;
 
 void UpdateRoundedRegion(HWND hwnd) {
@@ -92,8 +93,8 @@ bool AppWindow::Create(HINSTANCE instance, UINT activate_msg, bool start_minimiz
         if (MonitorFromRect(&candidate, MONITOR_DEFAULTTONULL) != nullptr) {
             pos_x = prefs.win_x;
             pos_y = prefs.win_y;
-            win_w = prefs.win_w;
-            win_h = prefs.win_h;
+            win_w = std::max(prefs.win_w, kMinWidth);
+            win_h = std::max(prefs.win_h, kMinHeight);
         }
     }
 
@@ -309,17 +310,24 @@ LRESULT AppWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpar
 
         case WM_GETMINMAXINFO: {
             auto* mmi = reinterpret_cast<MINMAXINFO*>(lparam);
-            mmi->ptMinTrackSize.x = kMinWidth;
-            mmi->ptMinTrackSize.y = kMinHeight;
+            const int dpi = static_cast<int>(current_dpi_ >= 72 ? current_dpi_ : 96u);
+            int min_w = MulDiv(kMinWidth, dpi, 96);
+            int min_h = MulDiv(kMinHeight, dpi, 96);
             HMONITOR mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
             MONITORINFO mi{};
             mi.cbSize = sizeof(mi);
             if (GetMonitorInfoW(mon, &mi)) {
+                const int work_w = mi.rcWork.right - mi.rcWork.left;
+                const int work_h = mi.rcWork.bottom - mi.rcWork.top;
                 mmi->ptMaxPosition.x = mi.rcWork.left - mi.rcMonitor.left;
                 mmi->ptMaxPosition.y = mi.rcWork.top - mi.rcMonitor.top;
-                mmi->ptMaxSize.x = mi.rcWork.right - mi.rcWork.left;
-                mmi->ptMaxSize.y = mi.rcWork.bottom - mi.rcWork.top;
+                mmi->ptMaxSize.x = work_w;
+                mmi->ptMaxSize.y = work_h;
+                min_w = std::min(min_w, std::max(640, work_w));
+                min_h = std::min(min_h, std::max(480, work_h));
             }
+            mmi->ptMinTrackSize.x = min_w;
+            mmi->ptMinTrackSize.y = min_h;
             return 0;
         }
 

@@ -32,7 +32,7 @@ UserPrefs LoadUserPrefs() {
         ReadDword(key, L"WinW", w) && ReadDword(key, L"WinH", h)) {
         const int32_t iw = static_cast<int32_t>(w);
         const int32_t ih = static_cast<int32_t>(h);
-        if (iw >= 820 && iw <= 7680 && ih >= 520 && ih <= 4320) {
+        if (iw >= 1080 && iw <= 7680 && ih >= 680 && ih <= 4320) {
             p.has_window_rect = true;
             p.win_x = static_cast<int32_t>(x);
             p.win_y = static_cast<int32_t>(y);
