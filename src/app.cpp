@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <span>
 #include <string>
 
 namespace taskbai {
@@ -59,6 +60,19 @@ void DrawStatusPill(const char* text, const ImVec4& bg_col, const ImVec4& text_c
     dl->AddRectFilled(pos, ImVec2(pos.x + box_sz.x, pos.y + box_sz.y), ImGui::GetColorU32(bg_col), 5.0f);
     dl->AddText(ImVec2(pos.x + pad_x, pos.y + pad_y), ImGui::GetColorU32(text_col), text);
     ImGui::Dummy(box_sz);
+}
+
+void DrawFixedBadge(const char* text, float fixed_w, float fixed_h, const ImVec4& bg_col, const ImVec4& text_col) {
+    const ImVec2 pos = ImGui::GetCursorScreenPos();
+    const ImVec2 txt_sz = ImGui::CalcTextSize(text);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(pos, ImVec2(pos.x + fixed_w, pos.y + fixed_h), ImGui::GetColorU32(bg_col), 5.0f);
+    dl->AddText(
+        ImVec2(pos.x + (fixed_w - txt_sz.x) * 0.5f, pos.y + (fixed_h - txt_sz.y) * 0.5f),
+        ImGui::GetColorU32(text_col),
+        text
+    );
+    ImGui::Dummy(ImVec2(fixed_w, fixed_h));
 }
 
 void DrawKeyValueRow(const char* label, const std::string& value) {
@@ -303,7 +317,7 @@ bool DrawToggleSwitch(const char* id, bool value, const ImVec4& accent, bool lig
     return clicked;
 }
 
-void DrawMiniSparkline(const std::vector<float>& values, float max_val, const ImVec2& p0, const ImVec2& p1, const ImVec4& line_col, bool light_theme) {
+void DrawMiniSparkline(std::span<const float> values, float max_val, const ImVec2& p0, const ImVec2& p1, const ImVec4& line_col, bool light_theme) {
     if (values.size() < 2 || max_val <= 0.0f) return;
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const float w = std::max(1.0f, p1.x - p0.x);
@@ -326,7 +340,7 @@ void DrawMiniSparkline(const std::vector<float>& values, float max_val, const Im
 
 void DrawSmoothAreaChart(
     const char* id,
-    const std::vector<float>& values,
+    std::span<const float> values,
     float max_val,
     const ImVec4& line_col,
     bool light_theme,
@@ -377,8 +391,8 @@ void DrawSmoothAreaChart(
 
 void DrawDualSparklineCard(
     const char* id,
-    const std::vector<float>& cpu_vals,
-    const std::vector<float>& ram_vals,
+    std::span<const float> cpu_vals,
+    std::span<const float> ram_vals,
     const ImVec4& cpu_col,
     const ImVec4& ram_col,
     bool light_theme,
@@ -417,10 +431,22 @@ LoadedFonts LoadUiFonts(float base_px) {
     LoadedFonts out{};
     ImGuiIO& io = ImGui::GetIO();
     io.Fonts->Clear();
+    io.Fonts->Flags |= ImFontAtlasFlags_NoPowerOfTwoHeight;
+
     ImFontConfig cfg{};
     cfg.OversampleH = 2;
-    cfg.OversampleV = 2;
+    cfg.OversampleV = 1;
     cfg.PixelSnapH = true;
+
+    static constexpr ImWchar kUiRanges[] = {
+        0x0020, 0x007E,  // Basic ASCII
+        0x2022, 0x2022,  // Bullet dot
+        0,
+    };
+    static constexpr ImWchar kHeroRanges[] = {
+        0x0020, 0x007E,  // Basic ASCII only for large KPI hero readouts
+        0,
+    };
 
     const char* reg_candidates[] = {
         "C:\\Windows\\Fonts\\segoeui.ttf",
@@ -429,7 +455,7 @@ LoadedFonts LoadUiFonts(float base_px) {
     const char* reg_path = nullptr;
     for (const char* path : reg_candidates) {
         if (GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES) {
-            out.regular = io.Fonts->AddFontFromFileTTF(path, base_px, &cfg);
+            out.regular = io.Fonts->AddFontFromFileTTF(path, base_px, &cfg, kUiRanges);
             if (out.regular != nullptr) { reg_path = path; break; }
         }
     }
@@ -443,7 +469,7 @@ LoadedFonts LoadUiFonts(float base_px) {
     const char* bold_path = nullptr;
     for (const char* path : bold_candidates) {
         if (GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES) {
-            out.bold = io.Fonts->AddFontFromFileTTF(path, base_px, &cfg);
+            out.bold = io.Fonts->AddFontFromFileTTF(path, base_px, &cfg, kUiRanges);
             if (out.bold != nullptr) { bold_path = path; break; }
         }
     }
@@ -451,7 +477,9 @@ LoadedFonts LoadUiFonts(float base_px) {
 
     const char* hero_src = bold_path != nullptr ? bold_path : reg_path;
     if (hero_src != nullptr) {
-        out.hero = io.Fonts->AddFontFromFileTTF(hero_src, base_px * 1.62f, &cfg);
+        ImFontConfig hero_cfg = cfg;
+        hero_cfg.OversampleH = 1;
+        out.hero = io.Fonts->AddFontFromFileTTF(hero_src, base_px * 1.62f, &hero_cfg, kHeroRanges);
     }
     if (out.hero == nullptr) out.hero = out.bold;
     return out;
@@ -495,6 +523,7 @@ bool Application::InitializeImGui() {
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
     io.IniFilename = nullptr;
+    io.ConfigMemoryCompactTimer = 15.0f;
 
     const LoadedFonts fonts = LoadUiFonts(15.0f * (static_cast<float>(window_.CurrentDpi()) / 96.0f));
     font_bold_ = fonts.bold;
@@ -567,8 +596,7 @@ void Application::SyncPollingScope() {
                                active_tab_ == ActiveTab::Processes ||
                                active_tab_ == ActiveTab::Performance ||
                                active_tab_ == ActiveTab::Hardware);
-    const bool want_sensors = (active_tab_ == ActiveTab::Dashboard ||
-                               active_tab_ == ActiveTab::Performance ||
+    const bool want_sensors = (active_tab_ == ActiveTab::Performance ||
                                active_tab_ == ActiveTab::Hardware);
     snapshot_engine_.SetGpuPollingScope(want_gpu_pdh, want_sensors);
 }
@@ -611,12 +639,17 @@ void Application::HandleKeyboardShortcuts(const SystemSnapshot* snap) {
 
 bool Application::UpdateSmoothMeters(const SystemSnapshot* snap) {
     if (snap == nullptr) return false;
-    constexpr float alpha = 0.24f;
+    const bool animate = window_.IsFocused() && (active_tab_ == ActiveTab::Performance || active_tab_ == ActiveTab::Dashboard);
+    constexpr float alpha = 0.34f;
     bool moving = false;
 
     auto step = [&](float& cur, float target) {
+        if (!animate) {
+            cur = target;
+            return;
+        }
         const float diff = target - cur;
-        if (std::fabs(diff) > 0.15f) {
+        if (std::fabs(diff) > 0.45f) {
             cur += diff * alpha;
             moving = true;
         } else {
@@ -676,7 +709,10 @@ int Application::Run() {
 
     MSG msg{};
     bool running = true;
-    int burst_frames = 6;
+    int burst_frames = 3;
+    bool trimmed_while_hidden = false;
+    bool startup_trimmed = false;
+    int rendered_frames = 0;
 
     while (running) {
         const bool minimized = window_.IsMinimized();
@@ -693,9 +729,15 @@ int Application::Run() {
         }
 
         if (minimized || occluded_) {
+            if (!trimmed_while_hidden) {
+                dx11_.Trim();
+                SetProcessWorkingSetSize(GetCurrentProcess(), static_cast<SIZE_T>(-1), static_cast<SIZE_T>(-1));
+                trimmed_while_hidden = true;
+            }
             if (occluded_ && !minimized && dx11_.Present(false) == PresentStatus::Ok) {
                 occluded_ = false;
-                burst_frames = 4;
+                trimmed_while_hidden = false;
+                burst_frames = 2;
             }
             if (wake_event_ != nullptr) {
                 HANDLE h = static_cast<HANDLE>(wake_event_);
@@ -704,10 +746,16 @@ int Application::Run() {
                 WaitMessage();
             }
         } else if (burst_frames <= 0) {
+            trimmed_while_hidden = false;
+            if (!startup_trimmed && rendered_frames >= 3) {
+                dx11_.Trim();
+                SetProcessWorkingSetSize(GetCurrentProcess(), static_cast<SIZE_T>(-1), static_cast<SIZE_T>(-1));
+                startup_trimmed = true;
+            }
             if (wake_event_ != nullptr) {
                 HANDLE h = static_cast<HANDLE>(wake_event_);
                 if (MsgWaitForMultipleObjects(1, &h, FALSE, INFINITE, QS_ALLINPUT) == WAIT_OBJECT_0) {
-                    burst_frames = 6;
+                    burst_frames = window_.IsFocused() ? 2 : 1;
                 }
             } else {
                 WaitMessage();
@@ -723,7 +771,7 @@ int Application::Run() {
         }
         if (!running) break;
 
-        if (saw_message) burst_frames = std::max(burst_frames, 5);
+        if (saw_message) burst_frames = std::max(burst_frames, 2);
         if (window_.IsMinimized() || occluded_) continue;
 
         uint32_t new_dpi = 0;
@@ -740,6 +788,7 @@ int Application::Run() {
         if (burst_frames > 0) {
             const bool more_icons = icon_cache_.PumpUploads();
             RenderFrame();
+            ++rendered_frames;
             --burst_frames;
             if (more_icons) burst_frames = std::max(burst_frames, 1);
 
@@ -1516,61 +1565,82 @@ void Application::DrawDashboardTab(const SystemSnapshot* snap) {
             dash_cached_sequence_ = snap->sequence;
         }
 
-        ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(8.0f, 5.0f));
+        const ImVec4 bg_pill_bg = light ? ImVec4(0.45f, 0.48f, 0.54f, 0.13f) : ImVec4(0.28f, 0.32f, 0.38f, 0.28f);
+        const ImVec4 bg_pill_fg = light ? ImVec4(0.32f, 0.36f, 0.42f, 1.00f) : ImVec4(0.68f, 0.72f, 0.78f, 1.00f);
+
+        ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(7.0f, 4.0f));
         if (ImGui::BeginTable("##DashProcTable", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0.0f, 0.0f))) {
             ImGui::TableSetupScrollFreeze(0, 1);
             ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch);
-            ImGui::TableSetupColumn("Type", ImGuiTableColumnFlags_WidthFixed, 82.0f);
-            ImGui::TableSetupColumn("CPU", ImGuiTableColumnFlags_WidthFixed, 56.0f);
-            ImGui::TableSetupColumn("Memory", ImGuiTableColumnFlags_WidthFixed, 82.0f);
-            ImGui::TableSetupColumn("Disk", ImGuiTableColumnFlags_WidthFixed, 72.0f);
-            ImGui::TableSetupColumn("GPU", ImGuiTableColumnFlags_WidthFixed, 52.0f);
-            ImGui::TableSetupColumn("Action", ImGuiTableColumnFlags_WidthFixed, 58.0f);
+            ImGui::TableSetupColumn("Type", ImGuiTableColumnFlags_WidthFixed, 92.0f);
+            ImGui::TableSetupColumn("CPU", ImGuiTableColumnFlags_WidthFixed, 54.0f);
+            ImGui::TableSetupColumn("Memory", ImGuiTableColumnFlags_WidthFixed, 76.0f);
+            ImGui::TableSetupColumn("Disk", ImGuiTableColumnFlags_WidthFixed, 66.0f);
+            ImGui::TableSetupColumn("GPU", ImGuiTableColumnFlags_WidthFixed, 46.0f);
+            ImGui::TableSetupColumn("Action", ImGuiTableColumnFlags_WidthFixed, 54.0f);
             ImGui::TableHeadersRow();
+
+            constexpr float kDashRowH = 30.0f;
+            constexpr float kSelH = 22.0f;
+            const float line_h = ImGui::GetTextLineHeight();
+            const float text_off_y = (kSelH - line_h) * 0.5f;
 
             for (size_t idx : dash_top_indices_) {
                 const ProcessEntry& p = snap->processes[idx];
-                ImGui::TableNextRow(ImGuiTableRowFlags_None, 28.0f);
+                ImGui::TableNextRow(ImGuiTableRowFlags_None, kDashRowH);
                 ImGui::TableNextColumn();
                 ImGui::PushID(static_cast<int>(p.pid));
                 const bool sel = (has_selection_ && selected_pid_ == p.pid);
                 const ImVec2 cs = ImGui::GetCursorPos();
-                if (ImGui::Selectable("##drow", sel, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap, ImVec2(0.0f, 20.0f))) {
+                if (ImGui::Selectable("##drow", sel, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap, ImVec2(0.0f, kSelH))) {
                     selected_pid_ = p.pid;
                     has_selection_ = true;
                 }
-                ImGui::SetCursorPos(ImVec2(cs.x + 2.0f, cs.y + 2.0f));
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
+                    ImGui::SetTooltip("%s (%s, PID %u)", p.display_name.c_str(), p.name.c_str(), p.pid);
+                }
+
+                ImGui::SetCursorPos(ImVec2(cs.x + 2.0f, cs.y + (kSelH - 16.0f) * 0.5f));
                 if (ID3D11ShaderResourceView* srv = icon_cache_.GetProcessIcon(p.pid, p.create_time); srv != nullptr) {
                     ImGui::Image(ToImGuiTex(srv), ImVec2(16.0f, 16.0f));
                     ImGui::SameLine(0.0f, 7.0f);
                 }
-                ImGui::SetCursorPosY(cs.y + 1.0f);
+                ImGui::SetCursorPosY(cs.y + text_off_y);
                 ImGui::TextUnformatted(p.display_name.c_str());
 
+                // Uniform fixed-width Type badge (both App & Background cleanly aligned)
                 ImGui::TableNextColumn();
-                if (p.is_app) DrawStatusPill("App", ok_bg, ok_fg);
-                else ImGui::TextDisabled("Background");
+                ImGui::SetCursorPosY(ImGui::GetCursorPosY() + (kSelH - 20.0f) * 0.5f);
+                if (p.is_app) DrawFixedBadge("App", 78.0f, 20.0f, ok_bg, ok_fg);
+                else DrawFixedBadge("Background", 78.0f, 20.0f, bg_pill_bg, bg_pill_fg);
 
                 char buf[24]{};
                 ImGui::TableNextColumn();
+                ImGui::SetCursorPosY(ImGui::GetCursorPosY() + text_off_y);
                 std::snprintf(buf, sizeof(buf), "%.1f%%", p.cpu_percent);
                 RightAlignedText(buf);
 
                 ImGui::TableNextColumn();
+                ImGui::SetCursorPosY(ImGui::GetCursorPosY() + text_off_y);
                 RightAlignedText(FormatBytes(p.working_set_bytes).c_str());
 
                 ImGui::TableNextColumn();
+                ImGui::SetCursorPosY(ImGui::GetCursorPosY() + text_off_y);
                 RightAlignedText(FormatDiskMbPerSec(p.io_read_bps + p.io_write_bps).c_str());
 
                 ImGui::TableNextColumn();
+                ImGui::SetCursorPosY(ImGui::GetCursorPosY() + text_off_y);
                 std::snprintf(buf, sizeof(buf), "%.0f%%", p.gpu_percent);
                 RightAlignedText(buf);
 
                 ImGui::TableNextColumn();
-                if (ImGui::Button("End", ImVec2(48.0f, 21.0f))) {
+                ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4.0f, 1.0f));
+                ImGui::SetCursorPosY(ImGui::GetCursorPosY() + (kSelH - 20.0f) * 0.5f);
+                if (ImGui::Button("End", ImVec2(44.0f, 20.0f))) {
                     SetStatusBanner(TerminateTargetProcess(p.pid));
                     snapshot_engine_.RequestImmediateRefresh();
                 }
+                ImGui::PopStyleVar();
                 ImGui::PopID();
             }
             ImGui::EndTable();

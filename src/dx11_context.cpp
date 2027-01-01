@@ -15,13 +15,13 @@ bool Dx11Context::Initialize(HWND hwnd, uint32_t width, uint32_t height) {
     D3D_FEATURE_LEVEL chosen = D3D_FEATURE_LEVEL_11_0;
 
     HRESULT hr = D3D11CreateDevice(
-        nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0,
+        nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_SINGLETHREADED,
         levels, 2, D3D11_SDK_VERSION,
         device_.GetAddressOf(), &chosen, context_.GetAddressOf()
     );
     if (hr == DXGI_ERROR_UNSUPPORTED) {
         hr = D3D11CreateDevice(
-            nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0,
+            nullptr, D3D_DRIVER_TYPE_WARP, nullptr, D3D11_CREATE_DEVICE_SINGLETHREADED,
             levels, 2, D3D11_SDK_VERSION,
             device_.GetAddressOf(), &chosen, context_.GetAddressOf()
         );
@@ -132,6 +132,14 @@ PresentStatus Dx11Context::Present(bool vsync) {
     if (hr == DXGI_STATUS_OCCLUDED) return PresentStatus::Occluded;
     if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) return PresentStatus::DeviceLost;
     return SUCCEEDED(hr) ? PresentStatus::Ok : PresentStatus::Error;
+}
+
+void Dx11Context::Trim() {
+    if (!device_) return;
+    Microsoft::WRL::ComPtr<IDXGIDevice3> dxgi_dev3;
+    if (SUCCEEDED(device_.As(&dxgi_dev3)) && dxgi_dev3) {
+        dxgi_dev3->Trim();
+    }
 }
 
 }  // namespace taskbai

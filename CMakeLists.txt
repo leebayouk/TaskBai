@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-project(TaskBai VERSION 1.4.2 LANGUAGES CXX)
+project(TaskBai VERSION 1.4.3 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -33,7 +33,7 @@ target_include_directories(imgui PUBLIC
 )
 
 if(MSVC)
-    target_compile_options(imgui PRIVATE /W0 $<$<CONFIG:Release>:/O2;/GL>)
+    target_compile_options(imgui PRIVATE /W0 $<$<CONFIG:Release>:/O2;/GL;/Gy;/Gw>)
 endif()
 
 configure_file("${CMAKE_CURRENT_SOURCE_DIR}/src/version.hpp.in" "${CMAKE_CURRENT_BINARY_DIR}/generated/version.hpp" @ONLY)
@@ -62,7 +62,7 @@ target_include_directories(taskbai_core PUBLIC
 )
 
 if(MSVC)
-    target_compile_options(taskbai_core PRIVATE /W4 /permissive- /utf-8 $<$<CONFIG:Release>:/O2;/GL>)
+    target_compile_options(taskbai_core PRIVATE /W4 /permissive- /utf-8 $<$<CONFIG:Release>:/O2;/GL;/Gy;/Gw>)
     target_compile_definitions(taskbai_core PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 endif()
 
@@ -138,7 +138,7 @@ target_link_libraries(TaskBai PRIVATE
 )
 
 if(MSVC)
-    target_compile_options(TaskBai PRIVATE /W4 /permissive- /utf-8 $<$<CONFIG:Release>:/O2;/GL>)
+    target_compile_options(TaskBai PRIVATE /W4 /permissive- /utf-8 $<$<CONFIG:Release>:/O2;/GL;/Gy;/Gw>)
     target_link_options(TaskBai PRIVATE /MANIFESTUAC:NO $<$<CONFIG:Release>:/LTCG;/OPT:REF;/OPT:ICF>)
     target_compile_definitions(TaskBai PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 endif()

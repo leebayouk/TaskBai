@@ -4,6 +4,7 @@
 #include "gpu_monitor.hpp"
 #include "net_etw.hpp"
 
+#include <array>
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
@@ -77,12 +78,12 @@ struct SystemSnapshot {
     std::vector<double> core_cpu_percent;
     std::vector<ProcessEntry> processes;
 
-    std::vector<float> cpu_history;
-    std::vector<float> ram_history;
-    std::vector<float> gpu_history;
-    std::vector<float> vram_history;
-    std::vector<float> net_history_mbps;
-    std::vector<float> disk_history_mbps;
+    std::array<float, kHistoryLength> cpu_history{};
+    std::array<float, kHistoryLength> ram_history{};
+    std::array<float, kHistoryLength> gpu_history{};
+    std::array<float, kHistoryLength> vram_history{};
+    std::array<float, kHistoryLength> net_history_mbps{};
+    std::array<float, kHistoryLength> disk_history_mbps{};
 };
 
 class SnapshotEngine {
@@ -164,12 +165,12 @@ private:
     uint64_t prev_qpc_ = 0;
     uint64_t qpc_freq_ = 1;
     uint64_t sequence_ = 0;
-    std::vector<float> cpu_history_;
-    std::vector<float> ram_history_;
-    std::vector<float> gpu_history_;
-    std::vector<float> vram_history_;
-    std::vector<float> net_history_mbps_;
-    std::vector<float> disk_history_mbps_;
+    std::array<float, kHistoryLength> cpu_history_{};
+    std::array<float, kHistoryLength> ram_history_{};
+    std::array<float, kHistoryLength> gpu_history_{};
+    std::array<float, kHistoryLength> vram_history_{};
+    std::array<float, kHistoryLength> net_history_mbps_{};
+    std::array<float, kHistoryLength> disk_history_mbps_{};
     GpuLiveMetrics last_gpu_{};
     std::unique_ptr<GpuMonitor> gpu_monitor_;
     std::unique_ptr<CpuTempMonitor> cpu_temp_monitor_;

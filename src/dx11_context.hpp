@@ -30,6 +30,7 @@ public:
     bool Resize(uint32_t width, uint32_t height);
     void BeginFrame(const float clear_color[4]);
     PresentStatus Present(bool vsync);
+    void Trim();
 
     ID3D11Device* Device() const noexcept { return device_.Get(); }
     ID3D11DeviceContext* Context() const noexcept { return context_.Get(); }

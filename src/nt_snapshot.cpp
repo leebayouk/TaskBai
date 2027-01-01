@@ -23,7 +23,7 @@ constexpr NTSTATUS kStatusSuccess = 0x00000000L;
 constexpr NTSTATUS kStatusInfoLengthMismatch = static_cast<NTSTATUS>(0xC0000004L);
 constexpr ULONG kSystemProcessInformation = 5;
 constexpr ULONG kSystemProcessorPerformanceInformation = 8;
-constexpr size_t kInitialProcBufferBytes = 512 * 1024;
+constexpr size_t kInitialProcBufferBytes = 256 * 1024;
 constexpr size_t kMaxProcBufferBytes = 64 * 1024 * 1024;
 
 struct NtUnicodeString { USHORT Length; USHORT MaximumLength; PWSTR Buffer; };
@@ -135,9 +135,8 @@ bool SampleNetworkTotals(uint64_t& out_in_bytes, uint64_t& out_out_bytes, uint32
     return true;
 }
 
-void PushHistorySample(std::vector<float>& history, float value) {
-    if (history.size() < kHistoryLength) history.resize(kHistoryLength, 0.0f);
-    std::rotate(history.begin(), history.begin() + 1, history.end());
+void PushHistorySample(std::array<float, kHistoryLength>& history, float value) {
+    std::memmove(history.data(), history.data() + 1, (kHistoryLength - 1) * sizeof(float));
     history.back() = value;
 }
 
@@ -155,12 +154,6 @@ SnapshotEngine::SnapshotEngine() {
     if (QueryPerformanceFrequency(&freq) && freq.QuadPart > 0) qpc_freq_ = static_cast<uint64_t>(freq.QuadPart);
 
     proc_buffer_.resize(kInitialProcBufferBytes);
-    cpu_history_.assign(kHistoryLength, 0.0f);
-    ram_history_.assign(kHistoryLength, 0.0f);
-    gpu_history_.assign(kHistoryLength, 0.0f);
-    vram_history_.assign(kHistoryLength, 0.0f);
-    net_history_mbps_.assign(kHistoryLength, 0.0f);
-    disk_history_mbps_.assign(kHistoryLength, 0.0f);
 }
 
 SnapshotEngine::~SnapshotEngine() { Stop(); }
@@ -269,12 +262,18 @@ void SnapshotEngine::CollectOnce(bool tray_only) {
 
     // 2. Per-core CPU (always needed for both UI and tray live CPU bar)
     uint64_t total_system_time_delta = 0;
-    std::vector<NtSystemProcessorPerformanceInformation> core_info(logical_cpu_count_);
+    NtSystemProcessorPerformanceInformation core_stack[64]{};
+    std::vector<NtSystemProcessorPerformanceInformation> core_heap;
+    NtSystemProcessorPerformanceInformation* core_info = core_stack;
+    if (logical_cpu_count_ > 64) {
+        core_heap.resize(logical_cpu_count_);
+        core_info = core_heap.data();
+    }
     ULONG core_ret_len = 0;
-    if (nt_query_system_info_(kSystemProcessorPerformanceInformation, core_info.data(),
-            static_cast<ULONG>(core_info.size() * sizeof(NtSystemProcessorPerformanceInformation)), &core_ret_len) == kStatusSuccess &&
+    if (nt_query_system_info_(kSystemProcessorPerformanceInformation, core_info,
+            static_cast<ULONG>(logical_cpu_count_ * sizeof(NtSystemProcessorPerformanceInformation)), &core_ret_len) == kStatusSuccess &&
         core_ret_len >= sizeof(NtSystemProcessorPerformanceInformation)) {
-        const size_t returned_cores = std::min<size_t>(core_info.size(), core_ret_len / sizeof(NtSystemProcessorPerformanceInformation));
+        const size_t returned_cores = std::min<size_t>(logical_cpu_count_, core_ret_len / sizeof(NtSystemProcessorPerformanceInformation));
         snap->core_cpu_percent.resize(returned_cores, 0.0);
         const bool has_prev = (prev_cores_.size() == returned_cores);
         if (!has_prev) prev_cores_.resize(returned_cores);

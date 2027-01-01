@@ -203,7 +203,7 @@ void IconCache::WorkerLoop() {
                 ready.path_key = ToLowerWide(path_buf);
 
                 if (extracted_paths.find(ready.path_key) == extracted_paths.end()) {
-                    if (extracted_paths.size() > 256) extracted_paths.clear();
+                    if (extracted_paths.size() > 160) extracted_paths.clear();
                     extracted_paths.insert(ready.path_key);
 
                     SHFILEINFOW sfi{};
@@ -247,7 +247,7 @@ bool IconCache::PumpUploads() {
         }
 
         if (!item.path_key.empty() && !item.rgba.empty()) {
-            if (path_icons_.size() > 256) {
+            if (path_icons_.size() > 160) {
                 path_icons_.clear();
                 cache_gen_.fetch_add(1, std::memory_order_relaxed);
             }
@@ -271,7 +271,7 @@ ID3D11ShaderResourceView* IconCache::GetProcessIcon(uint32_t pid, int64_t create
         return default_proc_srv_.Get();
     }
 
-    if (pid_cache_.size() > 1024) pid_cache_.clear();
+    if (pid_cache_.size() > 512) pid_cache_.clear();
     pid_cache_[pid] = PidEntry{create_time, {}, true};
 
     {
