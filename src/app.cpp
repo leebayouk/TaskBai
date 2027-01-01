@@ -810,7 +810,7 @@ void Application::RenderFrame() {
             ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(9.0f, 7.0f));
             DrawActionToolbar(snap.get());
 
-            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16.0f, 12.0f));
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(22.0f, 18.0f));
             const bool lock_outer_scroll =
                 (active_tab_ == ActiveTab::Processes ||
                  active_tab_ == ActiveTab::Hardware ||
@@ -860,7 +860,7 @@ void Application::DrawTitleBar(const SystemSnapshot* snap) {
     constexpr float btn_w = 38.0f;
     constexpr float btn_h = 28.0f;
     constexpr float gap = 4.0f;
-    constexpr float right_pad = 10.0f;
+    constexpr float right_pad = 14.0f;
 
     const UpdateSnapshot upd = updater_.Snapshot();
     const bool has_update = (upd.phase == UpdatePhase::UpdateAvailable);
@@ -1096,7 +1096,7 @@ void Application::DrawSidebar(const SystemSnapshot* snap) {
                 ImGui::SetTooltip("%s", label);
             }
 
-            ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 3.0f);
+            ImGui::Dummy(ImVec2(0.0f, 3.0f));
             return clicked;
         };
 
@@ -1133,7 +1133,7 @@ void Application::DrawSidebar(const SystemSnapshot* snap) {
                 perf_focus_ = focus;
                 SwitchTab(ActiveTab::Performance);
             }
-            ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 2.0f);
+            ImGui::Dummy(ImVec2(0.0f, 2.0f));
         };
 
         if (draw_nav_item("##NavDash", NavIcon::Dashboard, "Dashboard", active_tab_ == ActiveTab::Dashboard, nullptr, false, false)) {
@@ -1170,7 +1170,7 @@ void Application::DrawSidebar(const SystemSnapshot* snap) {
             draw_perf_sub("##SubDsk", NavIcon::Disk, "Disk", b_dsk, PerfFocus::Disk);
             draw_perf_sub("##SubNet", NavIcon::Network, "Network", b_net, PerfFocus::Network);
             draw_perf_sub("##SubGpu", NavIcon::Gpu, "GPU", b_gpu, PerfFocus::Gpu);
-            ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 3.0f);
+            ImGui::Dummy(ImVec2(0.0f, 3.0f));
         }
 
         if (draw_nav_item("##NavHw", NavIcon::Hardware, "Hardware", active_tab_ == ActiveTab::Hardware, nullptr, false, false)) {
@@ -1196,7 +1196,7 @@ void Application::DrawSidebar(const SystemSnapshot* snap) {
         }
 
         // Bottom live status footer (matching preview bottom-left anchor)
-        const float footer_h = 50.0f;
+        const float footer_h = 56.0f;
         const float footer_y = ws.y - footer_h;
         if (footer_y > ImGui::GetCursorPosY() + 8.0f) {
             dl->AddLine(ImVec2(wp.x + 12.0f, wp.y + footer_y), ImVec2(wp.x + ws.x - 12.0f, wp.y + footer_y), ImGui::GetColorU32(ImGuiCol_Border), 1.0f);
@@ -1268,11 +1268,11 @@ void Application::DrawActionToolbar(const SystemSnapshot* snap) {
         constexpr float rate_w = 38.0f;
         constexpr float pin_w = 56.0f;
         constexpr float g = 5.0f;
-        const float cluster_w = run_w + end_w + pause_w + rate_w * 3.0f + pin_w + g * 8.0f + 16.0f;
+        const float cluster_w = run_w + end_w + pause_w + rate_w * 3.0f + pin_w + g * 8.0f + 22.0f;
         const float rx = std::max(140.0f, ImGui::GetWindowWidth() - cluster_w);
 
         if (font_bold_ != nullptr) ImGui::PushFont(font_bold_);
-        ImGui::SetCursorPos(ImVec2(16.0f, (kToolH - ImGui::GetTextLineHeight()) * 0.5f));
+        ImGui::SetCursorPos(ImVec2(22.0f, (kToolH - ImGui::GetTextLineHeight()) * 0.5f));
         ImGui::TextUnformatted(tab_title);
         if (font_bold_ != nullptr) ImGui::PopFont();
 
@@ -1477,7 +1477,7 @@ void Application::DrawDashboardTab(const SystemSnapshot* snap) {
 
     // --- MAIN SPLIT AREA: Left (~68%) Active Processes | Right (~32%) Quick Metrics & Controls ---
     const float left_w = (avail_w - gap) * 0.68f;
-    const float body_h = std::max(280.0f, ImGui::GetContentRegionAvail().y);
+    const float body_h = std::max(280.0f, ImGui::GetContentRegionAvail().y - 4.0f);
 
     // Left Card: Top Active Apps & Processes
     ImGui::BeginChild("##DashProcsCard", ImVec2(left_w, body_h), ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding, no_scroll);
@@ -1625,7 +1625,8 @@ void Application::DrawDashboardTab(const SystemSnapshot* snap) {
             ImGui::SameLine();
             ImGui::SetCursorPos(ImVec2(ImGui::GetWindowContentRegionMax().x - 38.0f, row_y + (row_h - 20.0f) * 0.5f));
             const bool toggled = DrawToggleSwitch(id, val, accent, light);
-            ImGui::SetCursorPosY(row_y + row_h + 4.0f);
+            ImGui::SetCursorPosY(row_y + row_h);
+            ImGui::Dummy(ImVec2(0.0f, 4.0f));
             return toggled;
         };
 
@@ -1879,7 +1880,7 @@ void Application::DrawProcessesTab(const SystemSnapshot* snap) {
         }
         if (active_sel == nullptr) has_selection_ = false;
     }
-    const float footer_reserve = (active_sel != nullptr) ? 40.0f : 0.0f;
+    const float footer_reserve = (active_sel != nullptr) ? 44.0f : 4.0f;
     constexpr float kUniformRowH = 28.0f;
 
     ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(9.0f, 5.0f));
@@ -2628,7 +2629,7 @@ void Application::DrawServicesTab() {
     const std::string_view filter(filter_buf_);
 
     ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(9.0f, 4.0f));
-    if (ImGui::BeginTable("##ServicesTable", 5, ImGuiTableFlags_Resizable | ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersOuter | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollY, ImVec2(0.0f, 0.0f))) {
+    if (ImGui::BeginTable("##ServicesTable", 5, ImGuiTableFlags_Resizable | ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersOuter | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollY, ImVec2(0.0f, std::max(120.0f, ImGui::GetContentRegionAvail().y - 4.0f)))) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn("Service Name", ImGuiTableColumnFlags_WidthFixed, 196.0f);
         ImGui::TableSetupColumn("Status", ImGuiTableColumnFlags_WidthFixed, 94.0f);
@@ -2669,7 +2670,7 @@ void Application::DrawServicesTab() {
             if (font_bold_ != nullptr) ImGui::PopFont();
 
             ImGui::TableNextColumn();
-            ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 2.0f);
+            ImGui::Dummy(ImVec2(0.0f, 2.0f));
             if (running) {
                 DrawStatusPill("Running",
                     light ? ImVec4(0.06f, 0.52f, 0.26f, 0.14f) : ImVec4(0.14f, 0.52f, 0.30f, 0.30f),
@@ -2769,7 +2770,7 @@ void Application::DrawStartupTab() {
     const std::string_view filter(filter_buf_);
 
     ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(9.0f, 4.0f));
-    if (ImGui::BeginTable("##StartupTable", 5, ImGuiTableFlags_Resizable | ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersOuter | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollY, ImVec2(0.0f, 0.0f))) {
+    if (ImGui::BeginTable("##StartupTable", 5, ImGuiTableFlags_Resizable | ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersOuter | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollY, ImVec2(0.0f, std::max(120.0f, ImGui::GetContentRegionAvail().y - 4.0f)))) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn("Application", ImGuiTableColumnFlags_WidthFixed, 215.0f);
         ImGui::TableSetupColumn("Status", ImGuiTableColumnFlags_WidthFixed, 96.0f);
@@ -2808,7 +2809,7 @@ void Application::DrawStartupTab() {
             if (font_bold_ != nullptr) ImGui::PopFont();
 
             ImGui::TableNextColumn();
-            ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 2.0f);
+            ImGui::Dummy(ImVec2(0.0f, 2.0f));
             if (item.enabled) {
                 DrawStatusPill("Enabled",
                     light ? ImVec4(0.06f, 0.52f, 0.26f, 0.14f) : ImVec4(0.14f, 0.52f, 0.30f, 0.30f),
@@ -2832,7 +2833,7 @@ void Application::DrawStartupTab() {
             ImGui::PopID();
 
             ImGui::TableNextColumn();
-            ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 2.0f);
+            ImGui::Dummy(ImVec2(0.0f, 2.0f));
             DrawStatusPill(StartupSourceLabel(item.source),
                 ImVec4(accent.x, accent.y, accent.z, light ? 0.11f : 0.18f),
                 light ? ImVec4(0.22f, 0.28f, 0.36f, 1.00f) : ImVec4(0.72f, 0.80f, 0.88f, 1.00f));
