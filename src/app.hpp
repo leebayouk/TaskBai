@@ -5,7 +5,9 @@
 #include "hardware_info.hpp"
 #include "icon_cache.hpp"
 #include "ifeo.hpp"
+#include "net_connections.hpp"
 #include "nt_snapshot.hpp"
+#include "process_inspector.hpp"
 #include "prefs.hpp"
 #include "privileges.hpp"
 #include "process_control.hpp"
@@ -33,6 +35,7 @@ enum class ActiveTab {
     Dashboard = 0,
     Processes,
     Performance,
+    Connections,
     Hardware,
     Services,
     Startup,
@@ -64,6 +67,14 @@ enum class StartupFilterMode {
     All = 0,
     Enabled,
     Disabled
+};
+
+enum class ConnFilterMode {
+    All = 0,
+    Tcp,
+    Udp,
+    Established,
+    Listening
 };
 
 enum class ProcessSortColumn {
@@ -138,6 +149,7 @@ private:
     void DrawDashboardTab(const SystemSnapshot* snap);
     void DrawProcessesTab(const SystemSnapshot* snap);
     void DrawPerformanceTab(const SystemSnapshot* snap);
+    void DrawConnectionsTab(const SystemSnapshot* snap);
     void DrawHardwareTab(const SystemSnapshot* snap);
     void DrawServicesTab();
     void StartServiceActionAsync(int op, std::wstring service_name);
@@ -146,6 +158,9 @@ private:
     void DrawSettingsTab();
     void DrawAffinityModal();
     void DrawRunTaskModal();
+    void OpenProcessInspector(uint32_t pid, const std::string& display_name, const std::string& image_name);
+    void PollCompletedInspection();
+    void DrawProcessInspectorModal();
     void RebuildDisplayRows(const SystemSnapshot& snap);
     void SetStatusBanner(const ActionResult& res);
     void OpenAffinityDialog(uint32_t pid, const std::string& name);
@@ -193,6 +208,24 @@ private:
     StartupFilterMode startup_filter_mode_ = StartupFilterMode::All;
     std::string startup_message_;
     bool startup_ok_ = true;
+
+    bool connections_loaded_ = false;
+    bool connections_auto_refresh_ = true;
+    uint64_t last_conn_refresh_ms_ = 0;
+    std::vector<NetConnectionEntry> conn_items_;
+    std::vector<size_t> filtered_conn_indices_;
+    ConnFilterMode conn_filter_mode_ = ConnFilterMode::All;
+
+    bool open_inspector_popup_ = false;
+    uint32_t inspector_pid_ = 0;
+    std::string inspector_display_name_;
+    std::string inspector_image_name_;
+    std::atomic<bool> inspector_loading_{false};
+    std::mutex inspector_mutex_;
+    bool inspector_ready_ = false;
+    ProcessInspection inspector_result_{};
+    ProcessInspection inspector_pending_{};
+    std::thread inspector_worker_;
 
     bool imgui_initialized_ = false;
     bool occluded_ = false;

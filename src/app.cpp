@@ -6,6 +6,7 @@
 #include "imgui_impl_win32.h"
 
 #include <windows.h>
+#include <shellapi.h>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -364,12 +365,15 @@ void DrawSmoothAreaChart(
     float max_val,
     const ImVec4& line_col,
     bool light_theme,
-    float height
+    float height,
+    const char* unit_suffix = "%",
+    uint32_t interval_ms = 1000u
 ) {
     const float avail_w = std::max(60.0f, ImGui::GetContentRegionAvail().x);
     const ImVec2 p0 = ImGui::GetCursorScreenPos();
     const ImVec2 p1(p0.x + avail_w, p0.y + height);
     ImGui::InvisibleButton(id, ImVec2(avail_w, height));
+    const bool hovered = ImGui::IsItemHovered();
 
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImU32 bg_col = ImGui::GetColorU32(light_theme ? ImVec4(0.968f, 0.974f, 0.984f, 1.0f) : ImVec4(0.045f, 0.052f, 0.068f, 0.85f));
@@ -404,6 +408,23 @@ void DrawSmoothAreaChart(
 
         dl->AddPolyline(pts, static_cast<int>(n), ImGui::GetColorU32(line_col), ImDrawFlags_None, 2.0f);
         dl->AddCircleFilled(pts[n - 1], 3.2f, ImGui::GetColorU32(line_col));
+
+        if (hovered) {
+            const float mx = std::clamp(ImGui::GetIO().MousePos.x, inner_x0, inner_x0 + inner_w);
+            const size_t idx = std::min<size_t>(n - 1, static_cast<size_t>(std::lround(((mx - inner_x0) / inner_w) * static_cast<float>(n - 1))));
+            const ImVec2 hp = pts[idx];
+            const ImU32 guide_col = ImGui::GetColorU32(ImVec4(line_col.x, line_col.y, line_col.z, 0.45f));
+            dl->AddLine(ImVec2(hp.x, p0.y + 2.0f), ImVec2(hp.x, p1.y - 2.0f), guide_col, 1.0f);
+            dl->AddCircleFilled(hp, 4.2f, ImGui::GetColorU32(line_col));
+            dl->AddCircle(hp, 4.2f, ImGui::GetColorU32(ImVec4(1.0f, 1.0f, 1.0f, 0.9f)), 12, 1.2f);
+
+            const double sec_ago = static_cast<double>(n - 1 - idx) * (static_cast<double>(interval_ms) / 1000.0);
+            if (sec_ago < 0.25) {
+                ImGui::SetTooltip("%.1f%s  (Now)", values[idx], unit_suffix);
+            } else {
+                ImGui::SetTooltip("%.1f%s  (%.0fs ago)", values[idx], unit_suffix, sec_ago);
+            }
+        }
     }
 
     dl->AddRect(p0, p1, border_col, 6.0f, 0, 1.0f);
@@ -416,12 +437,14 @@ void DrawDualSparklineCard(
     const ImVec4& cpu_col,
     const ImVec4& ram_col,
     bool light_theme,
-    float height
+    float height,
+    uint32_t interval_ms = 1000u
 ) {
     const float avail_w = std::max(60.0f, ImGui::GetContentRegionAvail().x);
     const ImVec2 p0 = ImGui::GetCursorScreenPos();
     const ImVec2 p1(p0.x + avail_w, p0.y + height);
     ImGui::InvisibleButton(id, ImVec2(avail_w, height));
+    const bool hovered = ImGui::IsItemHovered();
 
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImU32 bg_col = ImGui::GetColorU32(light_theme ? ImVec4(0.968f, 0.974f, 0.984f, 1.0f) : ImVec4(0.045f, 0.052f, 0.068f, 0.85f));
@@ -438,6 +461,30 @@ void DrawDualSparklineCard(
     const ImVec2 inner1(p1.x - 2.0f, p1.y - 2.0f);
     DrawMiniSparkline(ram_vals, 100.0f, inner0, inner1, ram_col, light_theme);
     DrawMiniSparkline(cpu_vals, 100.0f, inner0, inner1, cpu_col, light_theme);
+
+    const size_t n = std::min<size_t>({cpu_vals.size(), ram_vals.size(), kHistoryLength});
+    if (hovered && n >= 2) {
+        const float inner_w = std::max(1.0f, inner1.x - inner0.x);
+        const float inner_h = std::max(1.0f, inner1.y - inner0.y);
+        const float mx = std::clamp(ImGui::GetIO().MousePos.x, inner0.x, inner1.x);
+        const size_t idx = std::min<size_t>(n - 1, static_cast<size_t>(std::lround(((mx - inner0.x) / inner_w) * static_cast<float>(n - 1))));
+        const float t = static_cast<float>(idx) / static_cast<float>(n - 1);
+        const float hx = inner0.x + t * inner_w;
+        const float cy = inner0.y + (1.0f - std::clamp(cpu_vals[idx] / 100.0f, 0.0f, 1.0f)) * inner_h;
+        const float ry = inner0.y + (1.0f - std::clamp(ram_vals[idx] / 100.0f, 0.0f, 1.0f)) * inner_h;
+
+        dl->AddLine(ImVec2(hx, p0.y + 2.0f), ImVec2(hx, p1.y - 2.0f), ImGui::GetColorU32(ImGuiCol_TextDisabled), 1.0f);
+        dl->AddCircleFilled(ImVec2(hx, ry), 3.6f, ImGui::GetColorU32(ram_col));
+        dl->AddCircleFilled(ImVec2(hx, cy), 3.6f, ImGui::GetColorU32(cpu_col));
+
+        const double sec_ago = static_cast<double>(n - 1 - idx) * (static_cast<double>(interval_ms) / 1000.0);
+        if (sec_ago < 0.25) {
+            ImGui::SetTooltip("CPU: %.1f%%  |  Memory: %.1f%%  (Now)", cpu_vals[idx], ram_vals[idx]);
+        } else {
+            ImGui::SetTooltip("CPU: %.1f%%  |  Memory: %.1f%%  (%.0fs ago)", cpu_vals[idx], ram_vals[idx], sec_ago);
+        }
+    }
+
     dl->AddRect(p0, p1, border_col, 6.0f, 0, 1.0f);
 }
 
@@ -567,6 +614,7 @@ bool Application::InitializeImGui() {
 
 void Application::ShutdownImGui() {
     if (service_worker_.joinable()) service_worker_.join();
+    if (inspector_worker_.joinable()) inspector_worker_.join();
     window_.CaptureGeometry(prefs_);
     prefs_.last_tab = static_cast<uint32_t>(active_tab_);
     SaveUserPrefs(prefs_);
@@ -589,7 +637,11 @@ void Application::SetTheme(ThemeMode mode, bool persist) {
 void Application::SwitchTab(ActiveTab tab) {
     active_tab_ = tab;
     SyncPollingScope();
-    if (tab == ActiveTab::Hardware && !hardware_loaded_) {
+    if (tab == ActiveTab::Connections && !connections_loaded_) {
+        conn_items_ = EnumerateNetworkConnections();
+        connections_loaded_ = true;
+        last_conn_refresh_ms_ = GetTickCount64();
+    } else if (tab == ActiveTab::Hardware && !hardware_loaded_) {
         hardware_profile_ = CollectHardwareProfile();
         hardware_loaded_ = true;
     } else if (tab == ActiveTab::Services && !services_loaded_) {
@@ -634,16 +686,18 @@ void Application::HandleKeyboardShortcuts(const SystemSnapshot* snap) {
         if (active_tab_ == ActiveTab::Services) service_items_ = EnumerateServices();
         else if (active_tab_ == ActiveTab::Startup) startup_items_ = EnumerateStartupItems();
         else if (active_tab_ == ActiveTab::Hardware) hardware_profile_ = CollectHardwareProfile();
+        else if (active_tab_ == ActiveTab::Connections) { conn_items_ = EnumerateNetworkConnections(); last_conn_refresh_ms_ = GetTickCount64(); }
     }
 
     if (io.KeyCtrl && !io.WantTextInput) {
         if (ImGui::IsKeyPressed(ImGuiKey_1, false)) SwitchTab(ActiveTab::Dashboard);
         if (ImGui::IsKeyPressed(ImGuiKey_2, false)) SwitchTab(ActiveTab::Processes);
         if (ImGui::IsKeyPressed(ImGuiKey_3, false)) { perf_focus_ = PerfFocus::All; SwitchTab(ActiveTab::Performance); }
-        if (ImGui::IsKeyPressed(ImGuiKey_4, false)) SwitchTab(ActiveTab::Hardware);
-        if (ImGui::IsKeyPressed(ImGuiKey_5, false)) SwitchTab(ActiveTab::Services);
-        if (ImGui::IsKeyPressed(ImGuiKey_6, false)) SwitchTab(ActiveTab::Startup);
-        if (ImGui::IsKeyPressed(ImGuiKey_7, false)) SwitchTab(ActiveTab::Settings);
+        if (ImGui::IsKeyPressed(ImGuiKey_4, false)) SwitchTab(ActiveTab::Connections);
+        if (ImGui::IsKeyPressed(ImGuiKey_5, false)) SwitchTab(ActiveTab::Hardware);
+        if (ImGui::IsKeyPressed(ImGuiKey_6, false)) SwitchTab(ActiveTab::Services);
+        if (ImGui::IsKeyPressed(ImGuiKey_7, false)) SwitchTab(ActiveTab::Startup);
+        if (ImGui::IsKeyPressed(ImGuiKey_8, false)) SwitchTab(ActiveTab::Settings);
     }
 
     if (!io.WantTextInput &&
@@ -882,6 +936,7 @@ void Application::RenderFrame() {
             ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(22.0f, 18.0f));
             const bool lock_outer_scroll =
                 (active_tab_ == ActiveTab::Processes ||
+                 active_tab_ == ActiveTab::Connections ||
                  active_tab_ == ActiveTab::Hardware ||
                  active_tab_ == ActiveTab::Services ||
                  active_tab_ == ActiveTab::Startup);
@@ -894,6 +949,7 @@ void Application::RenderFrame() {
                 case ActiveTab::Dashboard:   DrawDashboardTab(snap.get()); break;
                 case ActiveTab::Processes:   DrawProcessesTab(snap.get()); break;
                 case ActiveTab::Performance: DrawPerformanceTab(snap.get()); break;
+                case ActiveTab::Connections: DrawConnectionsTab(snap.get()); break;
                 case ActiveTab::Hardware:    DrawHardwareTab(snap.get()); break;
                 case ActiveTab::Services:    DrawServicesTab(); break;
                 case ActiveTab::Startup:     DrawStartupTab(); break;
@@ -901,6 +957,7 @@ void Application::RenderFrame() {
             }
             DrawAffinityModal();
             DrawRunTaskModal();
+            DrawProcessInspectorModal();
             ImGui::EndChild();
             ImGui::PopStyleVar(2);
         }
@@ -1242,6 +1299,12 @@ void Application::DrawSidebar(const SystemSnapshot* snap) {
             ImGui::Dummy(ImVec2(0.0f, 3.0f));
         }
 
+        char conn_badge[24]{};
+        if (connections_loaded_) std::snprintf(conn_badge, sizeof(conn_badge), "%zu", conn_items_.size());
+        if (draw_nav_item("##NavConn", NavIcon::Network, "Connections", active_tab_ == ActiveTab::Connections, conn_badge, false, false)) {
+            SwitchTab(ActiveTab::Connections);
+        }
+
         if (draw_nav_item("##NavHw", NavIcon::Hardware, "Hardware", active_tab_ == ActiveTab::Hardware, nullptr, false, false)) {
             SwitchTab(ActiveTab::Hardware);
         }
@@ -1324,6 +1387,7 @@ void Application::DrawActionToolbar(const SystemSnapshot* snap) {
             case ActiveTab::Dashboard:   tab_title = "Dashboard"; break;
             case ActiveTab::Processes:   tab_title = "Processes"; break;
             case ActiveTab::Performance: tab_title = "Performance"; break;
+            case ActiveTab::Connections: tab_title = "Active Network Connections"; break;
             case ActiveTab::Hardware:    tab_title = "System Hardware"; break;
             case ActiveTab::Services:    tab_title = "Services"; break;
             case ActiveTab::Startup:     tab_title = "Startup Apps"; break;
@@ -1335,9 +1399,8 @@ void Application::DrawActionToolbar(const SystemSnapshot* snap) {
         constexpr float end_w = 78.0f;
         constexpr float pause_w = 64.0f;
         constexpr float rate_w = 38.0f;
-        constexpr float pin_w = 56.0f;
         constexpr float g = 5.0f;
-        const float cluster_w = run_w + end_w + pause_w + rate_w * 3.0f + pin_w + g * 8.0f + 22.0f;
+        const float cluster_w = run_w + end_w + pause_w + rate_w * 3.0f + g * 6.0f + 22.0f;
         const float rx = std::max(140.0f, ImGui::GetWindowWidth() - cluster_w);
 
         if (font_bold_ != nullptr) ImGui::PushFont(font_bold_);
@@ -1387,17 +1450,14 @@ void Application::DrawActionToolbar(const SystemSnapshot* snap) {
 
         ImGui::SameLine(0.0f, g);
         const uint32_t cur_ms = snapshot_engine_.IntervalMs();
-        for (auto [lbl, ms] : {std::pair{"0.5s", 500u}, std::pair{"1s", 1000u}, std::pair{"2s", 2000u}}) {
+        const std::pair<const char*, uint32_t> rates[] = {{"0.5s", 500u}, {"1s", 1000u}, {"2s", 2000u}};
+        for (size_t ri = 0; ri < 3; ++ri) {
+            const auto [lbl, ms] = rates[ri];
             if (cur_ms == ms) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(accent.x, accent.y, accent.z, light ? 0.20f : 0.34f));
             if (ImGui::Button(lbl, ImVec2(rate_w, btn_h))) snapshot_engine_.SetIntervalMs(ms);
             if (cur_ms == ms) ImGui::PopStyleColor();
-            ImGui::SameLine(0.0f, g);
+            if (ri < 2) ImGui::SameLine(0.0f, g);
         }
-
-        const bool pinned = window_.IsAlwaysOnTop();
-        if (pinned) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(accent.x, accent.y, accent.z, light ? 0.22f : 0.36f));
-        if (ImGui::Button(pinned ? "Pinned" : "Pin", ImVec2(pin_w, btn_h))) window_.SetAlwaysOnTop(!pinned);
-        if (pinned) ImGui::PopStyleColor();
     }
     ImGui::EndChild();
     ImGui::PopStyleColor();
@@ -1545,7 +1605,7 @@ void Application::DrawDashboardTab(const SystemSnapshot* snap) {
     ImGui::Spacing();
 
     // --- MAIN SPLIT AREA: Left (~68%) Active Processes | Right (~32%) Quick Metrics & Controls ---
-    const float left_w = (avail_w - gap) * 0.68f;
+    const float left_w = (avail_w - gap) * 0.70f;
     const float body_h = std::max(280.0f, ImGui::GetContentRegionAvail().y - 4.0f);
 
     // Left Card: Top Active Apps & Processes
@@ -1599,12 +1659,12 @@ void Application::DrawDashboardTab(const SystemSnapshot* snap) {
         if (ImGui::BeginTable("##DashProcTable", 7, dash_tbl_flags, ImVec2(0.0f, 0.0f))) {
             ImGui::TableSetupScrollFreeze(0, 1);
             ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch);
-            ImGui::TableSetupColumn("Type", ImGuiTableColumnFlags_WidthFixed, 92.0f);
-            ImGui::TableSetupColumn("CPU", ImGuiTableColumnFlags_WidthFixed, 58.0f);
-            ImGui::TableSetupColumn("Memory", ImGuiTableColumnFlags_WidthFixed, 78.0f);
-            ImGui::TableSetupColumn("Disk", ImGuiTableColumnFlags_WidthFixed, 68.0f);
-            ImGui::TableSetupColumn("GPU", ImGuiTableColumnFlags_WidthFixed, 48.0f);
-            ImGui::TableSetupColumn("Action", ImGuiTableColumnFlags_WidthFixed, 58.0f);
+            ImGui::TableSetupColumn("Type", ImGuiTableColumnFlags_WidthFixed, 88.0f);
+            ImGui::TableSetupColumn("CPU", ImGuiTableColumnFlags_WidthFixed, 52.0f);
+            ImGui::TableSetupColumn("Memory", ImGuiTableColumnFlags_WidthFixed, 74.0f);
+            ImGui::TableSetupColumn("Disk", ImGuiTableColumnFlags_WidthFixed, 64.0f);
+            ImGui::TableSetupColumn("GPU", ImGuiTableColumnFlags_WidthFixed, 46.0f);
+            ImGui::TableSetupColumn("Action", ImGuiTableColumnFlags_WidthFixed, 56.0f);
 
             ImGui::TableNextRow(ImGuiTableRowFlags_Headers);
             ImGui::TableNextColumn(); DrawAlignedTableHeader("##dh_name", "Name", 0);
@@ -1627,12 +1687,26 @@ void Application::DrawDashboardTab(const SystemSnapshot* snap) {
                 ImGui::PushID(static_cast<int>(p.pid));
                 const bool sel = (has_selection_ && selected_pid_ == p.pid);
                 const ImVec2 cs = ImGui::GetCursorPos();
-                if (ImGui::Selectable("##drow", sel, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap, ImVec2(0.0f, kSelH))) {
+                if (ImGui::Selectable("##drow", sel, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap | ImGuiSelectableFlags_AllowDoubleClick, ImVec2(0.0f, kSelH))) {
                     selected_pid_ = p.pid;
                     has_selection_ = true;
+                    if (ImGui::IsMouseDoubleClicked(0)) {
+                        OpenProcessInspector(p.pid, p.display_name, p.name);
+                    }
                 }
                 if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
-                    ImGui::SetTooltip("%s (%s, PID %u)", p.display_name.c_str(), p.name.c_str(), p.pid);
+                    ImGui::SetTooltip("%s (%s, PID %u)\nDouble-click for Properties & Signature", p.display_name.c_str(), p.name.c_str(), p.pid);
+                }
+                if (ImGui::BeginPopupContextItem("DashRowCtx")) {
+                    selected_pid_ = p.pid;
+                    has_selection_ = true;
+                    if (ImGui::MenuItem("Properties & Signature...")) OpenProcessInspector(p.pid, p.display_name, p.name);
+                    if (ImGui::MenuItem("Properties & Signature...")) OpenProcessInspector(p.pid, p.display_name, p.name);
+                    ImGui::Separator();
+                    if (ImGui::MenuItem("Open File Location")) SetStatusBanner(OpenTargetFileLocation(p.pid));
+                    ImGui::Separator();
+                    if (ImGui::MenuItem("End Task")) { SetStatusBanner(TerminateTargetProcess(p.pid)); snapshot_engine_.RequestImmediateRefresh(); }
+                    ImGui::EndPopup();
                 }
 
                 ImGui::SetCursorPos(ImVec2(cs.x + 2.0f, cs.y + (kSelH - 16.0f) * 0.5f));
@@ -1707,7 +1781,7 @@ void Application::DrawDashboardTab(const SystemSnapshot* snap) {
         ImGui::Spacing();
 
         ImGui::TextDisabled("Real-time CPU & Memory load");
-        DrawDualSparklineCard("##DashDual", snap->cpu_history, snap->ram_history, accent, ram_col, light, 82.0f);
+        DrawDualSparklineCard("##DashDual", snap->cpu_history, snap->ram_history, accent, ram_col, light, 82.0f, snapshot_engine_.IntervalMs());
 
         ImGui::Spacing();
         ImGui::Separator();
@@ -1942,7 +2016,7 @@ void Application::DrawProcessesTab(const SystemSnapshot* snap) {
     const bool light = (theme_mode_ == ThemeMode::Light);
     const ImVec4 accent = AccentImVec4(theme_mode_);
 
-    auto draw_filter_pill = [&](const char* label, ProcessFilterMode mode) {
+    auto draw_filter_pill = [&](const char* label, ProcessFilterMode mode, bool same_line_after) {
         const bool active = (process_filter_ == mode);
         if (active) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(accent.x, accent.y, accent.z, light ? 0.22f : 0.34f));
         if (ImGui::Button(label)) {
@@ -1950,7 +2024,7 @@ void Application::DrawProcessesTab(const SystemSnapshot* snap) {
             rows_dirty_ = true;
         }
         if (active) ImGui::PopStyleColor();
-        ImGui::SameLine(0.0f, 4.0f);
+        if (same_line_after) ImGui::SameLine(0.0f, 4.0f);
     };
 
     char lbl_all[32]{}, lbl_apps[32]{}, lbl_bg[40]{};
@@ -1958,25 +2032,9 @@ void Application::DrawProcessesTab(const SystemSnapshot* snap) {
     std::snprintf(lbl_apps, sizeof(lbl_apps), "Apps (%u)", app_count_);
     std::snprintf(lbl_bg, sizeof(lbl_bg), "Background (%u)", bg_count_);
 
-    draw_filter_pill(lbl_all, ProcessFilterMode::All);
-    draw_filter_pill(lbl_apps, ProcessFilterMode::Apps);
-    draw_filter_pill(lbl_bg, ProcessFilterMode::Background);
-
-    ImGui::SameLine(0.0f, 10.0f);
-    if (tree_view_) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(accent.x, accent.y, accent.z, light ? 0.22f : 0.34f));
-    if (ImGui::Button(tree_view_ ? "Tree View" : "Grouped", ImVec2(82.0f, 0.0f))) {
-        tree_view_ = !tree_view_;
-        rows_dirty_ = true;
-    }
-    if (tree_view_) ImGui::PopStyleColor();
-
-    ImGui::SameLine(0.0f, 4.0f);
-    if (prefs_.detailed_process_columns) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(accent.x, accent.y, accent.z, light ? 0.22f : 0.34f));
-    if (ImGui::Button(prefs_.detailed_process_columns ? "Detailed" : "Compact", ImVec2(78.0f, 0.0f))) {
-        prefs_.detailed_process_columns = !prefs_.detailed_process_columns;
-        SaveUserPrefs(prefs_);
-    }
-    if (prefs_.detailed_process_columns) ImGui::PopStyleColor();
+    draw_filter_pill(lbl_all, ProcessFilterMode::All, true);
+    draw_filter_pill(lbl_apps, ProcessFilterMode::Apps, true);
+    draw_filter_pill(lbl_bg, ProcessFilterMode::Background, false);
 
     ImGui::Spacing();
 
@@ -2144,9 +2202,12 @@ void Application::DrawProcessesTab(const SystemSnapshot* snap) {
                 const bool selected = (has_selection_ && selected_pid_ == p.pid);
                 const ImVec2 cell_start = ImGui::GetCursorPos();
 
-                if (ImGui::Selectable("##row", selected, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap, ImVec2(0.0f, 20.0f))) {
+                if (ImGui::Selectable("##row", selected, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap | ImGuiSelectableFlags_AllowDoubleClick, ImVec2(0.0f, 20.0f))) {
                     selected_pid_ = p.pid;
                     has_selection_ = true;
+                    if (ImGui::IsMouseDoubleClicked(0)) {
+                        OpenProcessInspector(p.pid, p.display_name, p.name);
+                    }
                 }
                 if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
                     ImGui::SetTooltip("%s\nExecutable: %s\nPID: %u", p.display_name.c_str(), p.name.c_str(), p.pid);
@@ -2333,7 +2394,7 @@ void Application::DrawPerformanceTab(const SystemSnapshot* snap) {
             ImGui::SetCursorPosX(ImGui::GetWindowContentRegionMax().x - ImGui::CalcTextSize(hero).x);
             ImGui::TextColored(cpu_col, "%s", hero);
 
-            DrawSmoothAreaChart("##CpuArea", snap->cpu_history, 100.0f, cpu_col, light, tall_h);
+            DrawSmoothAreaChart("##CpuArea", snap->cpu_history, 100.0f, cpu_col, light, tall_h, "%", snapshot_engine_.IntervalMs());
 
             if (!smooth_cores_.empty()) {
                 ImGui::Spacing();
@@ -2372,7 +2433,7 @@ void Application::DrawPerformanceTab(const SystemSnapshot* snap) {
             ImGui::SetCursorPosX(ImGui::GetWindowContentRegionMax().x - ImGui::CalcTextSize(hero).x);
             ImGui::TextColored(ram_col, "%s", hero);
 
-            DrawSmoothAreaChart("##RamArea", snap->ram_history, 100.0f, ram_col, light, show_all ? 68.0f : 180.0f);
+            DrawSmoothAreaChart("##RamArea", snap->ram_history, 100.0f, ram_col, light, show_all ? 68.0f : 180.0f, "%", snapshot_engine_.IntervalMs());
             ImGui::TextDisabled("Committed: %s / %s   |   Available: %s",
                                 FormatBytes(snap->memory.used_commit_bytes).c_str(),
                                 FormatBytes(snap->memory.total_commit_bytes).c_str(),
@@ -2398,7 +2459,7 @@ void Application::DrawPerformanceTab(const SystemSnapshot* snap) {
                 ImGui::SetCursorPosX(ImGui::GetWindowContentRegionMax().x - ImGui::CalcTextSize(hero).x);
                 ImGui::TextColored(gpu_col, "%s", hero);
 
-                DrawSmoothAreaChart("##GpuArea", snap->gpu_history, 100.0f, gpu_col, light, show_all ? 68.0f : 180.0f);
+                DrawSmoothAreaChart("##GpuArea", snap->gpu_history, 100.0f, gpu_col, light, show_all ? 68.0f : 180.0f, "%", snapshot_engine_.IntervalMs());
 
                 std::string sub = "VRAM: " + FormatBytes(snap->gpu.vram_used_bytes) + " / " + FormatBytes(snap->gpu.vram_dedicated_bytes);
                 if (snap->gpu.has_sensors) {
@@ -2430,7 +2491,7 @@ void Application::DrawPerformanceTab(const SystemSnapshot* snap) {
 
             float peak = 10.0f;
             for (float v : snap->net_history_mbps) if (v > peak) peak = v;
-            DrawSmoothAreaChart("##NetArea", snap->net_history_mbps, peak * 1.15f, net_col, light, show_all ? 62.0f : 180.0f);
+            DrawSmoothAreaChart("##NetArea", snap->net_history_mbps, peak * 1.15f, net_col, light, show_all ? 62.0f : 180.0f, " Mbps", snapshot_engine_.IntervalMs());
         }
         ImGui::EndChild();
         if (show_all) ImGui::SameLine(0.0f, 10.0f);
@@ -2452,10 +2513,233 @@ void Application::DrawPerformanceTab(const SystemSnapshot* snap) {
 
             float peak = 10.0f;
             for (float v : snap->disk_history_mbps) if (v > peak) peak = v;
-            DrawSmoothAreaChart("##DiskArea", snap->disk_history_mbps, peak * 1.15f, dsk_col, light, show_all ? 62.0f : 180.0f);
+            DrawSmoothAreaChart("##DiskArea", snap->disk_history_mbps, peak * 1.15f, dsk_col, light, show_all ? 62.0f : 180.0f, " MB/s", snapshot_engine_.IntervalMs());
         }
         ImGui::EndChild();
     }
+}
+
+void Application::DrawConnectionsTab(const SystemSnapshot* snap) {
+    const uint64_t now_ms = GetTickCount64();
+    if (!connections_loaded_ || (connections_auto_refresh_ && (now_ms - last_conn_refresh_ms_) >= 2000u)) {
+        conn_items_ = EnumerateNetworkConnections();
+        connections_loaded_ = true;
+        last_conn_refresh_ms_ = now_ms;
+    }
+
+    const bool light = (theme_mode_ == ThemeMode::Light);
+    const ImVec4 accent = AccentImVec4(theme_mode_);
+    const ImVec4 ok_bg = light ? ImVec4(0.06f, 0.52f, 0.26f, 0.14f) : ImVec4(0.14f, 0.52f, 0.30f, 0.30f);
+    const ImVec4 ok_fg = light ? ImVec4(0.04f, 0.44f, 0.20f, 1.00f) : ImVec4(0.36f, 0.88f, 0.56f, 1.00f);
+    const ImVec4 cy_bg(accent.x, accent.y, accent.z, light ? 0.13f : 0.22f);
+    const ImVec4 muted_bg = light ? ImVec4(0.45f, 0.48f, 0.54f, 0.14f) : ImVec4(0.30f, 0.34f, 0.40f, 0.28f);
+    const ImVec4 muted_fg = light ? ImVec4(0.32f, 0.35f, 0.40f, 1.00f) : ImVec4(0.66f, 0.70f, 0.76f, 1.00f);
+
+    uint32_t tcp_cnt = 0, udp_cnt = 0, estab_cnt = 0, listen_cnt = 0;
+    for (const auto& c : conn_items_) {
+        if (c.proto == NetProto::Tcp4 || c.proto == NetProto::Tcp6) ++tcp_cnt;
+        else ++udp_cnt;
+        if (c.is_established) ++estab_cnt;
+        if (c.is_listening) ++listen_cnt;
+    }
+
+    auto draw_pill = [&](const char* label, ConnFilterMode mode) {
+        const bool active = (conn_filter_mode_ == mode);
+        if (active) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(accent.x, accent.y, accent.z, light ? 0.22f : 0.34f));
+        if (ImGui::Button(label)) conn_filter_mode_ = mode;
+        if (active) ImGui::PopStyleColor();
+        ImGui::SameLine(0.0f, 4.0f);
+    };
+
+    char l_all[32]{}, l_tcp[32]{}, l_udp[32]{}, l_est[36]{}, l_lis[36]{};
+    std::snprintf(l_all, sizeof(l_all), "All (%zu)", conn_items_.size());
+    std::snprintf(l_tcp, sizeof(l_tcp), "TCP (%u)", tcp_cnt);
+    std::snprintf(l_udp, sizeof(l_udp), "UDP (%u)", udp_cnt);
+    std::snprintf(l_est, sizeof(l_est), "Established (%u)", estab_cnt);
+    std::snprintf(l_lis, sizeof(l_lis), "Listening (%u)", listen_cnt);
+
+    draw_pill(l_all, ConnFilterMode::All);
+    draw_pill(l_tcp, ConnFilterMode::Tcp);
+    draw_pill(l_udp, ConnFilterMode::Udp);
+    draw_pill(l_est, ConnFilterMode::Established);
+    draw_pill(l_lis, ConnFilterMode::Listening);
+
+    const float right_w = 182.0f;
+    ImGui::SameLine();
+    ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX() + 8.0f, ImGui::GetWindowContentRegionMax().x - right_w));
+    if (connections_auto_refresh_) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(accent.x, accent.y, accent.z, light ? 0.20f : 0.32f));
+    if (ImGui::Button(connections_auto_refresh_ ? "Auto: On" : "Auto: Off", ImVec2(80.0f, 26.0f))) {
+        connections_auto_refresh_ = !connections_auto_refresh_;
+    }
+    if (connections_auto_refresh_) ImGui::PopStyleColor();
+    ImGui::SameLine(0.0f, 6.0f);
+    if (ImGui::Button("Refresh", ImVec2(96.0f, 26.0f))) {
+        conn_items_ = EnumerateNetworkConnections();
+        last_conn_refresh_ms_ = GetTickCount64();
+    }
+
+    ImGui::Spacing();
+
+    // Build lightweight PID -> ProcessEntry lookup from latest snapshot
+    std::unordered_map<uint32_t, const ProcessEntry*> pid_map;
+    if (snap != nullptr) {
+        pid_map.reserve(snap->processes.size());
+        for (const auto& p : snap->processes) pid_map.emplace(p.pid, &p);
+    }
+
+    const std::string_view filter(filter_buf_);
+    filtered_conn_indices_.clear();
+    filtered_conn_indices_.reserve(conn_items_.size());
+    for (size_t i = 0; i < conn_items_.size(); ++i) {
+        const auto& c = conn_items_[i];
+        const bool is_tcp = (c.proto == NetProto::Tcp4 || c.proto == NetProto::Tcp6);
+        if (conn_filter_mode_ == ConnFilterMode::Tcp && !is_tcp) continue;
+        if (conn_filter_mode_ == ConnFilterMode::Udp && is_tcp) continue;
+        if (conn_filter_mode_ == ConnFilterMode::Established && !c.is_established) continue;
+        if (conn_filter_mode_ == ConnFilterMode::Listening && !c.is_listening) continue;
+
+        if (!filter.empty()) {
+            const ProcessEntry* pe = nullptr;
+            if (auto it = pid_map.find(c.pid); it != pid_map.end()) pe = it->second;
+            const bool match =
+                ContainsIgnoreCaseAscii(c.local_addr, filter) ||
+                ContainsIgnoreCaseAscii(c.remote_addr, filter) ||
+                ContainsIgnoreCaseAscii(c.state, filter) ||
+                ContainsIgnoreCaseAscii(std::to_string(c.pid), filter) ||
+                ContainsIgnoreCaseAscii(std::to_string(c.local_port), filter) ||
+                ContainsIgnoreCaseAscii(std::to_string(c.remote_port), filter) ||
+                (pe != nullptr && (ContainsIgnoreCaseAscii(pe->display_name, filter) || ContainsIgnoreCaseAscii(pe->name, filter)));
+            if (!match) continue;
+        }
+        filtered_conn_indices_.push_back(i);
+    }
+
+    ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(8.0f, 4.0f));
+    constexpr ImGuiTableFlags tbl_flags =
+        ImGuiTableFlags_Resizable |
+        ImGuiTableFlags_RowBg |
+        ImGuiTableFlags_BordersOuter |
+        ImGuiTableFlags_BordersInnerV |
+        ImGuiTableFlags_ScrollY |
+        ImGuiTableFlags_SizingFixedFit;
+
+    if (ImGui::BeginTable("##ConnTable", 6, tbl_flags, ImVec2(0.0f, std::max(120.0f, ImGui::GetContentRegionAvail().y - 4.0f)))) {
+        ImGui::TableSetupScrollFreeze(0, 1);
+        ImGui::TableSetupColumn("Process", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn("PID", ImGuiTableColumnFlags_WidthFixed, 62.0f);
+        ImGui::TableSetupColumn("Proto", ImGuiTableColumnFlags_WidthFixed, 64.0f);
+        ImGui::TableSetupColumn("Local Endpoint", ImGuiTableColumnFlags_WidthFixed, 196.0f);
+        ImGui::TableSetupColumn("Remote Endpoint", ImGuiTableColumnFlags_WidthFixed, 196.0f);
+        ImGui::TableSetupColumn("State", ImGuiTableColumnFlags_WidthFixed, 108.0f);
+
+        ImGui::TableNextRow(ImGuiTableRowFlags_Headers);
+        ImGui::TableNextColumn(); DrawAlignedTableHeader("##ch_proc", "Process", 0);
+        ImGui::TableNextColumn(); DrawAlignedTableHeader("##ch_pid", "PID", 2);
+        ImGui::TableNextColumn(); DrawAlignedTableHeader("##ch_proto", "Proto", 1);
+        ImGui::TableNextColumn(); DrawAlignedTableHeader("##ch_loc", "Local Endpoint", 0);
+        ImGui::TableNextColumn(); DrawAlignedTableHeader("##ch_rem", "Remote Endpoint", 0);
+        ImGui::TableNextColumn(); DrawAlignedTableHeader("##ch_st", "State", 1);
+
+        constexpr float kRowH = 28.0f;
+        constexpr float kSelH = 20.0f;
+        const float line_h = ImGui::GetTextLineHeight();
+        const float text_off_y = (kSelH - line_h) * 0.5f;
+
+        ImGuiListClipper clipper;
+        clipper.Begin(static_cast<int>(filtered_conn_indices_.size()), kRowH);
+        while (clipper.Step()) {
+            for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row) {
+                const auto& c = conn_items_[filtered_conn_indices_[static_cast<size_t>(row)]];
+                const ProcessEntry* pe = nullptr;
+                if (auto it = pid_map.find(c.pid); it != pid_map.end()) pe = it->second;
+                const std::string proc_label = pe != nullptr ? pe->display_name : (c.pid == 4 ? "System" : ("PID " + std::to_string(c.pid)));
+
+                char loc_buf[96]{}, rem_buf[96]{}, pid_buf[24]{};
+                if (c.proto == NetProto::Tcp6 || c.proto == NetProto::Udp6) {
+                    std::snprintf(loc_buf, sizeof(loc_buf), "[%s]:%u", c.local_addr.c_str(), c.local_port);
+                    if (c.remote_port > 0) std::snprintf(rem_buf, sizeof(rem_buf), "[%s]:%u", c.remote_addr.c_str(), c.remote_port);
+                    else std::snprintf(rem_buf, sizeof(rem_buf), "*");
+                } else {
+                    std::snprintf(loc_buf, sizeof(loc_buf), "%s:%u", c.local_addr.c_str(), c.local_port);
+                    if (c.remote_port > 0) std::snprintf(rem_buf, sizeof(rem_buf), "%s:%u", c.remote_addr.c_str(), c.remote_port);
+                    else std::snprintf(rem_buf, sizeof(rem_buf), "*");
+                }
+                std::snprintf(pid_buf, sizeof(pid_buf), "%u", c.pid);
+
+                ImGui::TableNextRow(ImGuiTableRowFlags_None, kRowH);
+                ImGui::TableNextColumn();
+                ImGui::PushID(row);
+                const ImVec2 cs = ImGui::GetCursorPos();
+                if (ImGui::Selectable("##crow", false, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap | ImGuiSelectableFlags_AllowDoubleClick, ImVec2(0.0f, kSelH))) {
+                    if (ImGui::IsMouseDoubleClicked(0) && c.pid != 0) {
+                        OpenProcessInspector(c.pid, proc_label, pe != nullptr ? pe->name : proc_label);
+                    }
+                }
+                if (ImGui::BeginPopupContextItem("ConnCtx")) {
+                    if (c.pid != 0 && ImGui::MenuItem("Properties & Signature...")) {
+                        OpenProcessInspector(c.pid, proc_label, pe != nullptr ? pe->name : proc_label);
+                    }
+                    if (ImGui::MenuItem("Copy Local Endpoint")) ImGui::SetClipboardText(loc_buf);
+                    if (ImGui::MenuItem("Copy Remote Endpoint")) ImGui::SetClipboardText(rem_buf);
+                    if (c.pid > 4) {
+                        ImGui::Separator();
+                        if (ImGui::MenuItem("End Owning Process")) {
+                            SetStatusBanner(TerminateTargetProcess(c.pid));
+                            snapshot_engine_.RequestImmediateRefresh();
+                            conn_items_ = EnumerateNetworkConnections();
+                        }
+                    }
+                    ImGui::EndPopup();
+                }
+
+                ImGui::SetCursorPos(ImVec2(cs.x + 2.0f, cs.y + (kSelH - 16.0f) * 0.5f));
+                if (pe != nullptr) {
+                    if (ID3D11ShaderResourceView* srv = icon_cache_.GetProcessIcon(pe->pid, pe->create_time); srv != nullptr) {
+                        ImGui::Image(ToImGuiTex(srv), ImVec2(16.0f, 16.0f));
+                        ImGui::SameLine(0.0f, 7.0f);
+                    }
+                }
+                ImGui::SetCursorPosY(cs.y + text_off_y);
+                ImGui::TextUnformatted(proc_label.c_str());
+
+                ImGui::TableNextColumn();
+                ImGui::SetCursorPosY(ImGui::GetCursorPosY() + text_off_y);
+                RightAlignedText(pid_buf);
+
+                ImGui::TableNextColumn();
+                {
+                    const float avail_w = ImGui::GetContentRegionAvail().x;
+                    const float bw = std::min(50.0f, std::max(28.0f, avail_w));
+                    const float off_x = std::max(0.0f, (avail_w - bw) * 0.5f);
+                    ImGui::SetCursorPos(ImVec2(ImGui::GetCursorPosX() + off_x, ImGui::GetCursorPosY() + (kSelH - 19.0f) * 0.5f));
+                    DrawFixedBadge(NetProtoLabel(c.proto), bw, 19.0f, cy_bg, accent);
+                }
+
+                ImGui::TableNextColumn();
+                ImGui::SetCursorPosY(ImGui::GetCursorPosY() + text_off_y);
+                ImGui::TextUnformatted(loc_buf);
+
+                ImGui::TableNextColumn();
+                ImGui::SetCursorPosY(ImGui::GetCursorPosY() + text_off_y);
+                if (c.remote_port == 0) ImGui::TextDisabled("*");
+                else ImGui::TextUnformatted(rem_buf);
+
+                ImGui::TableNextColumn();
+                {
+                    const float avail_w = ImGui::GetContentRegionAvail().x;
+                    const float bw = std::min(90.0f, std::max(36.0f, avail_w));
+                    const float off_x = std::max(0.0f, (avail_w - bw) * 0.5f);
+                    ImGui::SetCursorPos(ImVec2(ImGui::GetCursorPosX() + off_x, ImGui::GetCursorPosY() + (kSelH - 19.0f) * 0.5f));
+                    if (c.is_established) DrawFixedBadge(c.state.c_str(), bw, 19.0f, ok_bg, ok_fg);
+                    else if (c.is_listening) DrawFixedBadge(c.state.c_str(), bw, 19.0f, cy_bg, accent);
+                    else DrawFixedBadge(c.state.c_str(), bw, 19.0f, muted_bg, muted_fg);
+                }
+                ImGui::PopID();
+            }
+        }
+        ImGui::EndTable();
+    }
+    ImGui::PopStyleVar();
 }
 
 void Application::DrawHardwareTab(const SystemSnapshot* snap) {
@@ -3025,6 +3309,138 @@ void Application::DrawRunTaskModal() {
         }
         ImGui::SameLine();
         if (ImGui::Button("Cancel", ImVec2(96.0f, 26.0f))) ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
+}
+
+void Application::OpenProcessInspector(uint32_t pid, const std::string& display_name, const std::string& image_name) {
+    inspector_pid_ = pid;
+    inspector_display_name_ = display_name;
+    inspector_image_name_ = image_name;
+    inspector_result_ = ProcessInspection{};
+    inspector_result_.pid = pid;
+    open_inspector_popup_ = true;
+
+    if (inspector_worker_.joinable()) inspector_worker_.join();
+    inspector_loading_.store(true);
+    inspector_worker_ = std::thread([this, pid]() {
+        ProcessInspection res = InspectProcessDetails(pid);
+        {
+            std::lock_guard<std::mutex> lock(inspector_mutex_);
+            inspector_pending_ = std::move(res);
+            inspector_ready_ = true;
+        }
+        inspector_loading_.store(false);
+        if (wake_event_ != nullptr) SetEvent(static_cast<HANDLE>(wake_event_));
+    });
+}
+
+void Application::PollCompletedInspection() {
+    std::lock_guard<std::mutex> lock(inspector_mutex_);
+    if (!inspector_ready_) return;
+    inspector_result_ = std::move(inspector_pending_);
+    inspector_ready_ = false;
+}
+
+void Application::DrawProcessInspectorModal() {
+    PollCompletedInspection();
+    if (open_inspector_popup_) {
+        ImGui::OpenPopup("Process Properties");
+        open_inspector_popup_ = false;
+    }
+
+    ImGui::SetNextWindowSize(ImVec2(640.0f, 520.0f), ImGuiCond_FirstUseEver);
+    if (ImGui::BeginPopupModal("Process Properties", nullptr, ImGuiWindowFlags_NoCollapse)) {
+        const bool light = (theme_mode_ == ThemeMode::Light);
+        const ImVec4 accent = AccentImVec4(theme_mode_);
+        const ImVec4 ok_bg = light ? ImVec4(0.06f, 0.52f, 0.26f, 0.14f) : ImVec4(0.14f, 0.52f, 0.30f, 0.30f);
+        const ImVec4 ok_fg = light ? ImVec4(0.04f, 0.44f, 0.20f, 1.00f) : ImVec4(0.36f, 0.88f, 0.56f, 1.00f);
+        const ImVec4 warn_bg = light ? ImVec4(0.78f, 0.50f, 0.04f, 0.16f) : ImVec4(0.62f, 0.42f, 0.10f, 0.30f);
+        const ImVec4 warn_fg = light ? ImVec4(0.60f, 0.36f, 0.02f, 1.00f) : ImVec4(0.96f, 0.78f, 0.32f, 1.00f);
+        const ImVec4 err_bg = light ? ImVec4(0.76f, 0.20f, 0.18f, 0.14f) : ImVec4(0.62f, 0.20f, 0.18f, 0.28f);
+        const ImVec4 err_fg = light ? ImVec4(0.66f, 0.14f, 0.12f, 1.00f) : ImVec4(0.94f, 0.46f, 0.44f, 1.00f);
+
+        if (font_bold_ != nullptr) ImGui::PushFont(font_bold_);
+        ImGui::TextUnformatted(inspector_display_name_.c_str());
+        if (font_bold_ != nullptr) ImGui::PopFont();
+        ImGui::SameLine(0.0f, 8.0f);
+        ImGui::TextDisabled("(%s  •  PID %u)", inspector_image_name_.c_str(), inspector_pid_);
+        ImGui::Separator();
+        ImGui::Spacing();
+
+        if (inspector_loading_.load()) {
+            ImGui::TextDisabled("Verifying Authenticode digital signature, computing SHA-256, and enumerating modules...");
+        } else {
+            const auto& r = inspector_result_;
+            if (ImGui::BeginTable("##InspKv", 2, ImGuiTableFlags_SizingStretchProp)) {
+                ImGui::TableSetupColumn("Key", ImGuiTableColumnFlags_WidthFixed, 128.0f);
+                ImGui::TableSetupColumn("Val", ImGuiTableColumnFlags_WidthStretch);
+
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn(); ImGui::TextDisabled("Digital Signature");
+                ImGui::TableNextColumn();
+                if (r.sig_trust == SignatureTrust::VerifiedEmbedded || r.sig_trust == SignatureTrust::VerifiedCatalog) {
+                    DrawStatusPill(r.sig_status_text.c_str(), ok_bg, ok_fg);
+                } else if (r.sig_trust == SignatureTrust::Untrusted) {
+                    DrawStatusPill(r.sig_status_text.c_str(), err_bg, err_fg);
+                } else {
+                    DrawStatusPill(r.sig_status_text.empty() ? "Unknown" : r.sig_status_text.c_str(), warn_bg, warn_fg);
+                }
+
+                if (!r.signer_name.empty()) DrawKeyValueRow("Signer", r.signer_name);
+                DrawKeyValueRow("Image Path", r.image_path.empty() ? "Access denied / Protected" : r.image_path);
+                if (r.file_size_bytes > 0) DrawKeyValueRow("File Size", FormatBytes(r.file_size_bytes));
+                if (!r.sha256_hex.empty()) DrawKeyValueRow("SHA-256", r.sha256_hex);
+                if (!r.command_line.empty()) DrawKeyValueRow("Command Line", r.command_line);
+                ImGui::EndTable();
+            }
+
+            ImGui::Spacing();
+            if (!r.image_path.empty()) {
+                if (ImGui::Button("Open File Location", ImVec2(142.0f, 26.0f))) SetStatusBanner(OpenTargetFileLocation(r.pid));
+                ImGui::SameLine(0.0f, 6.0f);
+                if (ImGui::Button("Copy Path", ImVec2(88.0f, 26.0f))) ImGui::SetClipboardText(r.image_path.c_str());
+                ImGui::SameLine(0.0f, 6.0f);
+            }
+            if (!r.sha256_hex.empty()) {
+                if (ImGui::Button("Copy SHA-256", ImVec2(108.0f, 26.0f))) ImGui::SetClipboardText(r.sha256_hex.c_str());
+                ImGui::SameLine(0.0f, 6.0f);
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(accent.x, accent.y, accent.z, light ? 0.18f : 0.28f));
+                if (ImGui::Button("Check VirusTotal", ImVec2(126.0f, 26.0f))) {
+                    const std::string url = "https://www.virustotal.com/gui/file/" + r.sha256_hex;
+                    ShellExecuteA(nullptr, "open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+                }
+                ImGui::PopStyleColor();
+            }
+
+            ImGui::Spacing();
+            ImGui::Separator();
+            if (font_bold_ != nullptr) ImGui::PushFont(font_bold_);
+            ImGui::Text("Loaded Modules (%zu)", r.loaded_modules.size());
+            if (font_bold_ != nullptr) ImGui::PopFont();
+
+            const float list_h = std::max(80.0f, ImGui::GetContentRegionAvail().y - 38.0f);
+            ImGui::BeginChild("##ModList", ImVec2(0.0f, list_h), ImGuiChildFlags_Borders);
+            if (r.loaded_modules.empty()) {
+                ImGui::TextDisabled("No modules accessible (protected or elevated process).");
+            } else {
+                ImGuiListClipper mclip;
+                mclip.Begin(static_cast<int>(r.loaded_modules.size()));
+                while (mclip.Step()) {
+                    for (int i = mclip.DisplayStart; i < mclip.DisplayEnd; ++i) {
+                        ImGui::TextUnformatted(r.loaded_modules[static_cast<size_t>(i)].c_str());
+                    }
+                }
+            }
+            ImGui::EndChild();
+        }
+
+        ImGui::Spacing();
+        const float close_w = 96.0f;
+        ImGui::SetCursorPosX(ImGui::GetWindowContentRegionMax().x - close_w);
+        if (ImGui::Button("Close", ImVec2(close_w, 26.0f))) {
+            ImGui::CloseCurrentPopup();
+        }
         ImGui::EndPopup();
     }
 }

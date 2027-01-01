@@ -58,7 +58,6 @@ struct GpuMonitor::Impl {
     PDH_HQUERY pdh_query = nullptr;
     PDH_HCOUNTER gpu_counter = nullptr;
     PDH_HCOUNTER vram_proc_counter = nullptr;
-    PDH_HCOUNTER thermal_counter = nullptr;
     bool pdh_primed = false;
     uint32_t pdh_fail_count = 0;
     uint32_t sample_count = 0;
@@ -66,7 +65,6 @@ struct GpuMonitor::Impl {
     // Reusable PDH scratch buffers (avoid per-second heap churn)
     std::vector<uint8_t> gpu_buf;
     std::vector<uint8_t> vram_buf;
-    std::vector<uint8_t> thermal_buf;
 
     HMODULE adl_dll = nullptr;
     bool adl_created = false;
@@ -116,7 +114,6 @@ struct GpuMonitor::Impl {
             pdh_query = nullptr;
             gpu_counter = nullptr;
             vram_proc_counter = nullptr;
-            thermal_counter = nullptr;
             pdh_primed = false;
         }
         InitPdh();
@@ -131,7 +128,6 @@ struct GpuMonitor::Impl {
             vram_proc_counter = nullptr;
         }
         if (PdhAddEnglishCounterW(pdh_query, L"\\Thermal Zone Information(*)\\Temperature", 0, &thermal_counter) != ERROR_SUCCESS) {
-            thermal_counter = nullptr;
         }
         if (gpu_counter == nullptr && vram_proc_counter == nullptr && thermal_counter == nullptr) {
             PdhCloseQuery(pdh_query); pdh_query = nullptr; return;
@@ -231,23 +227,6 @@ GpuLiveMetrics GpuMonitor::Sample(bool include_sensors) {
     } else if (impl_->pdh_primed) {
         impl_->pdh_fail_count = 0;
 
-        if (include_sensors && impl_->thermal_counter != nullptr) {
-            DWORD tbuf_size = 0, titem_count = 0;
-            PDH_STATUS tst = PdhGetFormattedCounterArrayW(impl_->thermal_counter, PDH_FMT_DOUBLE, &tbuf_size, &titem_count, nullptr);
-            if (tst == static_cast<PDH_STATUS>(PDH_MORE_DATA) && tbuf_size > 0 && tbuf_size < 1024 * 1024) {
-                if (impl_->thermal_buf.size() < tbuf_size) impl_->thermal_buf.resize(tbuf_size);
-                auto* titems = reinterpret_cast<PDH_FMT_COUNTERVALUE_ITEM_W*>(impl_->thermal_buf.data());
-                if (PdhGetFormattedCounterArrayW(impl_->thermal_counter, PDH_FMT_DOUBLE, &tbuf_size, &titem_count, titems) == ERROR_SUCCESS) {
-                    int32_t max_c = -1;
-                    for (DWORD i = 0; i < titem_count; ++i) {
-                        if (titems[i].FmtValue.CStatus != ERROR_SUCCESS) continue;
-                        const int32_t c = KelvinToCelsius(titems[i].FmtValue.doubleValue);
-                        if (c > max_c) max_c = c;
-                    }
-                    out.cpu_temp_c = max_c;
-                }
-            }
-        }
 
         if (impl_->gpu_counter != nullptr) {
             DWORD buf_size = 0, item_count = 0;

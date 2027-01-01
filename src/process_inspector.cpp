@@ -1,265 +1,307 @@
 #include "process_inspector.hpp"
+
 #include "process_control.hpp"
-#include "process_utils.hpp"
+
 #include <windows.h>
+#include <bcrypt.h>
+#include <mscat.h>
+#include <softpub.h>
 #include <tlhelp32.h>
+#include <wincrypt.h>
+#include <wintrust.h>
+
 #include <algorithm>
-#include <chrono>
 #include <cstring>
+#include <vector>
 
 namespace taskbai {
 namespace {
-using NTSTATUS = LONG;
-constexpr NTSTATUS kStatusSuccess = 0x00000000L;
-constexpr NTSTATUS kStatusInfoLengthMismatch = static_cast<NTSTATUS>(0xC0000004L);
-constexpr ULONG kSystemExtendedHandleInformation = 64;
-constexpr ULONG kObjectNameInformation = 1;
-constexpr ULONG kObjectTypeInformation = 2;
-constexpr size_t kMaxHandlesToResolve = 512;
 
-struct NtUnicodeString { USHORT Length; USHORT MaximumLength; PWSTR Buffer; };
-struct NtSystemHandleTableEntryInfoEx {
-    PVOID Object; ULONG_PTR UniqueProcessId; ULONG_PTR HandleValue;
-    ULONG GrantedAccess; USHORT CreatorBackTraceIndex; USHORT ObjectTypeIndex;
-    ULONG HandleAttributes; ULONG Reserved;
-};
-struct NtSystemHandleInformationEx {
-    ULONG_PTR NumberOfHandles; ULONG_PTR Reserved;
-    NtSystemHandleTableEntryInfoEx Handles[1];
-};
-struct NtObjectTypeInformation { NtUnicodeString TypeName; ULONG Reserved[22]; };
-
-using NtQuerySystemInformationFn = NTSTATUS(__stdcall*)(ULONG, PVOID, ULONG, PULONG);
-using NtQueryObjectFn = NTSTATUS(__stdcall*)(HANDLE, ULONG, PVOID, ULONG, PULONG);
-
-struct ScopedHandle {
-    HANDLE h = nullptr;
-    ~ScopedHandle() { if (h != nullptr && h != INVALID_HANDLE_VALUE) CloseHandle(h); }
-    explicit operator bool() const noexcept { return h != nullptr && h != INVALID_HANDLE_VALUE; }
-};
-
-std::string WideToUtf8(const wchar_t* data, size_t n) {
-    if (data == nullptr || n == 0) return {};
-    const int needed = WideCharToMultiByte(CP_UTF8, 0, data, static_cast<int>(n), nullptr, 0, nullptr, nullptr);
+std::string WideToUtf8(std::wstring_view ws) {
+    if (ws.empty()) return {};
+    const int needed = WideCharToMultiByte(CP_UTF8, 0, ws.data(), static_cast<int>(ws.size()), nullptr, 0, nullptr, nullptr);
     if (needed <= 0) return {};
     std::string out(static_cast<size_t>(needed), '\0');
-    WideCharToMultiByte(CP_UTF8, 0, data, static_cast<int>(n), out.data(), needed, nullptr, nullptr);
+    WideCharToMultiByte(CP_UTF8, 0, ws.data(), static_cast<int>(ws.size()), out.data(), needed, nullptr, nullptr);
     return out;
 }
-std::string WideToUtf8Z(const wchar_t* s) {
-    return (s == nullptr || s[0] == L'\0') ? std::string{} : WideToUtf8(s, std::wcslen(s));
+
+std::wstring Utf8ToWide(std::string_view s) {
+    if (s.empty()) return {};
+    const int needed = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
+    if (needed <= 0) return {};
+    std::wstring out(static_cast<size_t>(needed), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), out.data(), needed);
+    return out;
 }
 
-// Helper state owns its own duplicated handle and synchronization primitives so
-// a timed-out NtQueryObject call never races with CloseHandle on the caller thread.
-struct ObjectNameQueryState {
-    NtQueryObjectFn fn = nullptr;
-    HANDLE owned_handle = nullptr;
-    std::mutex mtx;
-    std::condition_variable cv;
-    bool done = false;
-    std::string result;
-};
+bool ComputeFileSha256(const std::wstring& path, uint64_t& out_size, std::string& out_hex) {
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                              nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return false;
 
-std::string QueryObjectNameWithTimeout(NtQueryObjectFn nt_qo, HANDLE owned_dup_handle, uint32_t timeout_ms) {
-    if (nt_qo == nullptr || owned_dup_handle == nullptr) {
-        if (owned_dup_handle != nullptr) CloseHandle(owned_dup_handle);
+    LARGE_INTEGER fsz{};
+    if (!GetFileSizeEx(file, &fsz) || fsz.QuadPart < 0) {
+        CloseHandle(file);
+        return false;
+    }
+    out_size = static_cast<uint64_t>(fsz.QuadPart);
+    if (out_size > 512ULL * 1024ULL * 1024ULL) {
+        CloseHandle(file);
+        return false;
+    }
+
+    BCRYPT_ALG_HANDLE alg = nullptr;
+    BCRYPT_HASH_HANDLE hash = nullptr;
+    if (BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, nullptr, 0) < 0) {
+        CloseHandle(file);
+        return false;
+    }
+
+    DWORD obj_len = 0, cb = 0;
+    if (BCryptGetProperty(alg, BCRYPT_OBJECT_LENGTH, reinterpret_cast<PUCHAR>(&obj_len), sizeof(obj_len), &cb, 0) < 0) {
+        BCryptCloseAlgorithmProvider(alg, 0);
+        CloseHandle(file);
+        return false;
+    }
+
+    std::vector<uint8_t> hash_obj(obj_len);
+    std::vector<uint8_t> chunk(64 * 1024);
+    uint8_t digest[32]{};
+    bool ok = false;
+
+    if (BCryptCreateHash(alg, &hash, hash_obj.data(), obj_len, nullptr, 0, 0) >= 0) {
+        ok = true;
+        for (;;) {
+            DWORD read_bytes = 0;
+            if (!ReadFile(file, chunk.data(), static_cast<DWORD>(chunk.size()), &read_bytes, nullptr)) {
+                ok = false;
+                break;
+            }
+            if (read_bytes == 0) break;
+            if (BCryptHashData(hash, chunk.data(), read_bytes, 0) < 0) {
+                ok = false;
+                break;
+            }
+        }
+        if (ok && BCryptFinishHash(hash, digest, sizeof(digest), 0) < 0) {
+            ok = false;
+        }
+        BCryptDestroyHash(hash);
+    }
+
+    BCryptCloseAlgorithmProvider(alg, 0);
+    CloseHandle(file);
+    if (!ok) return false;
+
+    static constexpr char kHex[] = "0123456789abcdef";
+    out_hex.clear();
+    out_hex.reserve(64);
+    for (uint8_t b : digest) {
+        out_hex.push_back(kHex[(b >> 4) & 0x0F]);
+        out_hex.push_back(kHex[b & 0x0F]);
+    }
+    return true;
+}
+
+std::string ExtractSignerCommonName(const std::wstring& path) {
+    HCERTSTORE store = nullptr;
+    HCRYPTMSG msg = nullptr;
+    DWORD encoding = 0, content_type = 0, format_type = 0;
+    if (!CryptQueryObject(
+            CERT_QUERY_OBJECT_FILE,
+            path.c_str(),
+            CERT_QUERY_CONTENT_FLAG_PKCS7_SIGNED_EMBEDDED,
+            CERT_QUERY_FORMAT_FLAG_BINARY,
+            0, &encoding, &content_type, &format_type,
+            &store, &msg, nullptr)) {
         return {};
     }
 
-    auto state = std::make_shared<ObjectNameQueryState>();
-    state->fn = nt_qo;
-    state->owned_handle = owned_dup_handle;
-
-    std::thread([state]() {
-        std::vector<uint8_t> buf(2048);
-        ULONG ret_len = 0;
-        NTSTATUS st = state->fn(state->owned_handle, kObjectNameInformation, buf.data(), static_cast<ULONG>(buf.size()), &ret_len);
-        if (st == kStatusInfoLengthMismatch && ret_len > buf.size() && ret_len <= 65536) {
-            buf.resize(ret_len);
-            st = state->fn(state->owned_handle, kObjectNameInformation, buf.data(), static_cast<ULONG>(buf.size()), &ret_len);
-        }
-        std::string resolved;
-        if (st == kStatusSuccess && buf.size() >= sizeof(NtUnicodeString)) {
-            const auto* us = reinterpret_cast<const NtUnicodeString*>(buf.data());
-            if (us->Buffer != nullptr && us->Length > 0) {
-                resolved = WideToUtf8(us->Buffer, us->Length / sizeof(wchar_t));
-            }
-        }
-        CloseHandle(state->owned_handle);
-        state->owned_handle = nullptr;
-        {
-            std::lock_guard<std::mutex> lock(state->mtx);
-            state->result = std::move(resolved);
-            state->done = true;
-        }
-        state->cv.notify_one();
-    }).detach();
-
-    std::unique_lock<std::mutex> lock(state->mtx);
-    if (state->cv.wait_for(lock, std::chrono::milliseconds(timeout_ms), [&state]() { return state->done; })) {
-        return state->result;
-    }
-    return "<timed out>";
-}
-
-std::string QueryObjectTypeName(NtQueryObjectFn nt_qo, HANDLE dup_handle) {
-    if (nt_qo == nullptr || dup_handle == nullptr) return {};
-    std::vector<uint8_t> buf(512);
-    ULONG ret_len = 0;
-    NTSTATUS st = nt_qo(dup_handle, kObjectTypeInformation, buf.data(), static_cast<ULONG>(buf.size()), &ret_len);
-    if (st == kStatusInfoLengthMismatch && ret_len > buf.size() && ret_len <= 16384) {
-        buf.resize(ret_len);
-        st = nt_qo(dup_handle, kObjectTypeInformation, buf.data(), static_cast<ULONG>(buf.size()), &ret_len);
-    }
-    if (st == kStatusSuccess && buf.size() >= sizeof(NtObjectTypeInformation)) {
-        const auto* oti = reinterpret_cast<const NtObjectTypeInformation*>(buf.data());
-        if (oti->TypeName.Buffer != nullptr && oti->TypeName.Length > 0) {
-            return WideToUtf8(oti->TypeName.Buffer, oti->TypeName.Length / sizeof(wchar_t));
-        }
-    }
-    return {};
-}
-}  // namespace
-
-ProcessInspector::ProcessInspector() = default;
-ProcessInspector::~ProcessInspector() { Stop(); }
-
-void ProcessInspector::Start(void* notify_event_handle) {
-    notify_event_ = notify_event_handle;
-    if (running_.exchange(true)) return;
-    worker_ = std::thread(&ProcessInspector::WorkerLoop, this);
-}
-
-void ProcessInspector::Stop() {
-    if (!running_.exchange(false)) return;
-    { std::lock_guard<std::mutex> lock(req_mutex_); has_request_ = true; }
-    req_cv_.notify_all();
-    if (worker_.joinable()) worker_.join();
-}
-
-void ProcessInspector::RequestInspect(uint32_t pid) {
-    { std::lock_guard<std::mutex> lock(req_mutex_); requested_pid_ = pid; has_request_ = true; }
-    req_cv_.notify_all();
-}
-
-std::shared_ptr<const ProcessInspection> ProcessInspector::LatestInspection() const {
-    std::lock_guard<std::mutex> lock(result_mutex_);
-    return latest_;
-}
-
-void ProcessInspector::WorkerLoop() {
-    while (running_.load()) {
-        uint32_t pid = 0;
-        {
-            std::unique_lock<std::mutex> lock(req_mutex_);
-            req_cv_.wait(lock, [this]() { return !running_.load() || has_request_; });
-            if (!running_.load()) break;
-            pid = requested_pid_;
-            has_request_ = false;
-        }
-        if (pid == 0) continue;
-        busy_.store(true);
-        auto result = InspectPid(pid, ++revision_);
-        { std::lock_guard<std::mutex> lock(result_mutex_); latest_ = std::move(result); }
-        busy_.store(false);
-        if (notify_event_ != nullptr) SetEvent(static_cast<HANDLE>(notify_event_));
-    }
-}
-
-std::shared_ptr<ProcessInspection> ProcessInspector::InspectPid(uint32_t pid, uint64_t revision) {
-    auto info = std::make_shared<ProcessInspection>();
-    info->pid = pid;
-    info->revision = revision;
-
-    uint32_t pri = 0;
-    info->priority_name = QueryTargetPriority(pid, pri) ? PriorityClassName(pri) : "Unavailable";
-    QueryTargetImagePath(pid, info->image_path);
-    if (!QueryTargetCommandLine(pid, info->command_line)) {
-        info->access_note = "Limited access (elevated or Protected Process Light target).";
-        info->command_line = "<access denied or unavailable>";
-    }
-
-    {
-        ScopedHandle snap{CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid)};
-        if (snap) {
-            MODULEENTRY32W me{};
-            me.dwSize = sizeof(me);
-            if (Module32FirstW(snap.h, &me)) {
-                do {
-                    ModuleInfoEntry mod{};
-                    mod.name = WideToUtf8Z(me.szModule);
-                    mod.path = WideToUtf8Z(me.szExePath);
-                    mod.base_address = reinterpret_cast<uint64_t>(me.modBaseAddr);
-                    mod.size_bytes = static_cast<uint32_t>(me.modBaseSize);
-                    info->modules.push_back(std::move(mod));
-                } while (Module32NextW(snap.h, &me) && info->modules.size() < 4096);
-            }
-        }
-    }
-
-    HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
-    auto nt_qsi = ntdll ? reinterpret_cast<NtQuerySystemInformationFn>(GetProcAddress(ntdll, "NtQuerySystemInformation")) : nullptr;
-    auto nt_qo = ntdll ? reinterpret_cast<NtQueryObjectFn>(GetProcAddress(ntdll, "NtQueryObject")) : nullptr;
-
-    if (nt_qsi != nullptr) {
-        std::vector<uint8_t> buf(4 * 1024 * 1024);
-        ULONG ret_len = 0;
-        NTSTATUS st = kStatusInfoLengthMismatch;
-        for (int attempt = 0; attempt < 6; ++attempt) {
-            st = nt_qsi(kSystemExtendedHandleInformation, buf.data(), static_cast<ULONG>(buf.size()), &ret_len);
-            if (st != kStatusInfoLengthMismatch) break;
-            const size_t next_size = std::min<size_t>(
-                128 * 1024 * 1024,
-                std::max<size_t>(buf.size() * 2, static_cast<size_t>(ret_len) + 256 * 1024)
+    std::string signer;
+    DWORD signer_size = 0;
+    if (msg != nullptr && store != nullptr &&
+        CryptMsgGetParam(msg, CMSG_SIGNER_INFO_PARAM, 0, nullptr, &signer_size) &&
+        signer_size > 0 && signer_size < 1024 * 1024) {
+        std::vector<uint8_t> buf(signer_size);
+        if (CryptMsgGetParam(msg, CMSG_SIGNER_INFO_PARAM, 0, buf.data(), &signer_size)) {
+            const auto* si = reinterpret_cast<const CMSG_SIGNER_INFO*>(buf.data());
+            CERT_INFO ci{};
+            ci.Issuer = si->Issuer;
+            ci.SerialNumber = si->SerialNumber;
+            PCCERT_CONTEXT cert = CertFindCertificateInStore(
+                store, X509_ASN_ENCODING | PKCS_7_ASN_ENCODING, 0, CERT_FIND_SUBJECT_CERT, &ci, nullptr
             );
-            if (next_size <= buf.size()) break;
-            buf.resize(next_size);
+            if (cert != nullptr) {
+                wchar_t name_buf[256]{};
+                const DWORD n = CertGetNameStringW(cert, CERT_NAME_SIMPLE_DISPLAY_TYPE, 0, nullptr, name_buf, static_cast<DWORD>(std::size(name_buf)));
+                if (n > 1) signer = WideToUtf8(std::wstring_view(name_buf, n - 1));
+                CertFreeCertificateContext(cert);
+            }
         }
+    }
 
-        if (st == kStatusSuccess && buf.size() >= sizeof(NtSystemHandleInformationEx)) {
-            const auto* hinfo = reinterpret_cast<const NtSystemHandleInformationEx*>(buf.data());
-            const size_t max_entries = (buf.size() - offsetof(NtSystemHandleInformationEx, Handles)) / sizeof(NtSystemHandleTableEntryInfoEx);
-            const size_t count = std::min<size_t>(static_cast<size_t>(hinfo->NumberOfHandles), max_entries);
+    if (store != nullptr) CertCloseStore(store, 0);
+    if (msg != nullptr) CryptMsgClose(msg);
+    return signer;
+}
 
-            ScopedHandle dup_src{OpenProcess(PROCESS_DUP_HANDLE, FALSE, pid)};
-            const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(1500);
+bool VerifyCatalogSignature(const std::wstring& path, std::string& out_signer) {
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                              nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return false;
 
-            for (size_t i = 0; i < count; ++i) {
-                const NtSystemHandleTableEntryInfoEx& raw = hinfo->Handles[i];
-                if (static_cast<uint32_t>(raw.UniqueProcessId) != pid) continue;
-                ++info->total_handles_seen;
-                if (info->handles.size() >= kMaxHandlesToResolve) {
-                    info->handles_truncated = true;
-                    continue;
-                }
+    HCATADMIN cat_admin = nullptr;
+    if (!CryptCATAdminAcquireContext(&cat_admin, nullptr, 0)) {
+        CloseHandle(file);
+        return false;
+    }
 
-                HandleInfoEntry entry{};
-                entry.handle_value = static_cast<uint64_t>(raw.HandleValue);
-                entry.granted_access = raw.GrantedAccess;
-                entry.object_type_index = raw.ObjectTypeIndex;
+    DWORD hash_len = 0;
+    CryptCATAdminCalcHashFromFileHandle(file, &hash_len, nullptr, 0);
+    bool verified = false;
+    if (hash_len > 0 && hash_len <= 128) {
+        std::vector<BYTE> hash(hash_len);
+        if (CryptCATAdminCalcHashFromFileHandle(file, &hash_len, hash.data(), 0)) {
+            HCATINFO cat_info = CryptCATAdminEnumCatalogFromHash(cat_admin, hash.data(), hash_len, 0, nullptr);
+            if (cat_info != nullptr) {
+                CATALOG_INFO ci{};
+                ci.cbStruct = sizeof(ci);
+                if (CryptCATCatalogInfoFromContext(cat_info, &ci, 0)) {
+                    std::wstring member_tag;
+                    member_tag.reserve(hash_len * 2);
+                    static constexpr wchar_t kHexW[] = L"0123456789ABCDEF";
+                    for (DWORD i = 0; i < hash_len; ++i) {
+                        member_tag.push_back(kHexW[(hash[i] >> 4) & 0x0F]);
+                        member_tag.push_back(kHexW[hash[i] & 0x0F]);
+                    }
 
-                if (dup_src && nt_qo != nullptr && std::chrono::steady_clock::now() < deadline) {
-                    HANDLE dup = nullptr;
-                    if (DuplicateHandle(dup_src.h, reinterpret_cast<HANDLE>(raw.HandleValue), GetCurrentProcess(), &dup, 0, FALSE, 0)) {
-                        entry.type_name = QueryObjectTypeName(nt_qo, dup);
-                        if (IsPotentiallyBlockingHandleAccess(raw.GrantedAccess)) {
-                            entry.object_name = "<skipped pipe-risk handle>";
-                            CloseHandle(dup);
-                        } else {
-                            // Ownership of dup transfers into QueryObjectNameWithTimeout
-                            entry.object_name = QueryObjectNameWithTimeout(nt_qo, dup, 20);
-                        }
+                    WINTRUST_CATALOG_INFO wci{};
+                    wci.cbStruct = sizeof(wci);
+                    wci.pcwszCatalogFilePath = ci.wszCatalogFile;
+                    wci.pcwszMemberFilePath = path.c_str();
+                    wci.pcwszMemberTag = member_tag.c_str();
+                    wci.hMemberFile = file;
+                    wci.pbCalculatedFileHash = hash.data();
+                    wci.cbCalculatedFileHash = hash_len;
+
+                    WINTRUST_DATA wtd{};
+                    wtd.cbStruct = sizeof(wtd);
+                    wtd.dwUIChoice = WTD_UI_NONE;
+                    wtd.fdwRevocationChecks = WTD_REVOKE_NONE;
+                    wtd.dwUnionChoice = WTD_CHOICE_CATALOG;
+                    wtd.pCatalog = &wci;
+                    wtd.dwStateAction = WTD_STATEACTION_VERIFY;
+                    wtd.dwProvFlags = WTD_CACHE_ONLY_URL_RETRIEVAL;
+
+                    GUID action = WINTRUST_ACTION_GENERIC_VERIFY_V2;
+                    const LONG status = WinVerifyTrust(static_cast<HWND>(INVALID_HANDLE_VALUE), &action, &wtd);
+                    wtd.dwStateAction = WTD_STATEACTION_CLOSE;
+                    WinVerifyTrust(static_cast<HWND>(INVALID_HANDLE_VALUE), &action, &wtd);
+
+                    if (status == ERROR_SUCCESS) {
+                        verified = true;
+                        out_signer = ExtractSignerCommonName(ci.wszCatalogFile);
+                        if (out_signer.empty()) out_signer = "Microsoft Windows (Catalog)";
                     }
                 }
-                if (entry.type_name.empty()) {
-                    entry.type_name = "Type #" + std::to_string(entry.object_type_index);
-                }
-                info->handles.push_back(std::move(entry));
+                CryptCATAdminReleaseCatalogContext(cat_admin, cat_info, 0);
             }
         }
     }
 
-    return info;
+    CryptCATAdminReleaseContext(cat_admin, 0);
+    CloseHandle(file);
+    return verified;
 }
+
+void InspectDigitalSignature(const std::wstring& path, SignatureTrust& out_trust, std::string& out_status, std::string& out_signer) {
+    WINTRUST_FILE_INFO file_info{};
+    file_info.cbStruct = sizeof(file_info);
+    file_info.pcwszFilePath = path.c_str();
+
+    WINTRUST_DATA wtd{};
+    wtd.cbStruct = sizeof(wtd);
+    wtd.dwUIChoice = WTD_UI_NONE;
+    wtd.fdwRevocationChecks = WTD_REVOKE_NONE;
+    wtd.dwUnionChoice = WTD_CHOICE_FILE;
+    wtd.pFile = &file_info;
+    wtd.dwStateAction = WTD_STATEACTION_VERIFY;
+    wtd.dwProvFlags = WTD_CACHE_ONLY_URL_RETRIEVAL;
+
+    GUID action = WINTRUST_ACTION_GENERIC_VERIFY_V2;
+    const LONG status = WinVerifyTrust(static_cast<HWND>(INVALID_HANDLE_VALUE), &action, &wtd);
+    wtd.dwStateAction = WTD_STATEACTION_CLOSE;
+    WinVerifyTrust(static_cast<HWND>(INVALID_HANDLE_VALUE), &action, &wtd);
+
+    if (status == ERROR_SUCCESS) {
+        out_trust = SignatureTrust::VerifiedEmbedded;
+        out_status = "Verified (Authenticode)";
+        out_signer = ExtractSignerCommonName(path);
+        return;
+    }
+
+    if (status == TRUST_E_NOSIGNATURE) {
+        if (VerifyCatalogSignature(path, out_signer)) {
+            out_trust = SignatureTrust::VerifiedCatalog;
+            out_status = "Verified (Windows Catalog)";
+            return;
+        }
+        out_trust = SignatureTrust::NotSigned;
+        out_status = "Not Digitally Signed";
+        return;
+    }
+
+    out_trust = SignatureTrust::Untrusted;
+    out_status = "Signature Invalid or Untrusted";
+    out_signer = ExtractSignerCommonName(path);
+}
+
+std::vector<std::string> EnumerateLoadedModules(uint32_t pid) {
+    std::vector<std::string> mods;
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid);
+    if (snap == INVALID_HANDLE_VALUE) return mods;
+
+    MODULEENTRY32W me{};
+    me.dwSize = sizeof(me);
+    if (Module32FirstW(snap, &me)) {
+        do {
+            if (mods.size() >= 512) break;
+            mods.push_back(WideToUtf8(me.szModule));
+        } while (Module32NextW(snap, &me));
+    }
+    CloseHandle(snap);
+
+    std::sort(mods.begin(), mods.end(), [](const std::string& a, const std::string& b) {
+        return _stricmp(a.c_str(), b.c_str()) < 0;
+    });
+    return mods;
+}
+
+}  // namespace
+
+ProcessInspection InspectProcessDetails(uint32_t pid) {
+    ProcessInspection out{};
+    out.pid = pid;
+    if (pid == 0 || pid == 4) {
+        out.sig_trust = SignatureTrust::Unknown;
+        out.sig_status_text = "Windows Kernel Process";
+        return out;
+    }
+
+    QueryTargetImagePath(pid, out.image_path);
+    QueryTargetCommandLine(pid, out.command_line);
+    out.loaded_modules = EnumerateLoadedModules(pid);
+
+    if (!out.image_path.empty()) {
+        const std::wstring wpath = Utf8ToWide(out.image_path);
+        ComputeFileSha256(wpath, out.file_size_bytes, out.sha256_hex);
+        InspectDigitalSignature(wpath, out.sig_trust, out.sig_status_text, out.signer_name);
+    } else {
+        out.sig_trust = SignatureTrust::Unknown;
+        out.sig_status_text = "Protected / Access Denied";
+    }
+    return out;
+}
+
 }  // namespace taskbai

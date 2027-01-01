@@ -1,7 +1,5 @@
 #include "cpu_temp.hpp"
 
-#include "metrics.hpp"
-
 #include <windows.h>
 #include <comdef.h>
 #include <wbemidl.h>
@@ -120,7 +118,7 @@ bool QueryCoreTempSharedMemory(CpuTempReading& out) {
         } else if (is_f) {
             t = (t - 32.0f) * (5.0f / 9.0f);
         }
-        if (t >= 5.0f && t <= 125.0f) {
+        if (t >= 20.0f && t <= 125.0f) {
             const int32_t c = static_cast<int32_t>(std::lround(t));
             cores.push_back(c);
             if (c > max_c) max_c = c;
@@ -165,13 +163,12 @@ bool QueryHWiNFOSharedMemory(CpuTempReading& out) {
         return false;
     }
     const uint64_t total_map_u64 = static_cast<uint64_t>(read_off) + static_cast<uint64_t>(read_sz) * static_cast<uint64_t>(read_cnt);
-    const size_t total_map = static_cast<size_t>(total_map_u64);
     if (total_map_u64 > 16u * 1024u * 1024u) {
         CloseHandle(mapping);
         return false;
     }
 
-    const auto* base = static_cast<const uint8_t*>(MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, total_map));
+    const auto* base = static_cast<const uint8_t*>(MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, static_cast<size_t>(total_map_u64)));
     if (base == nullptr) {
         CloseHandle(mapping);
         return false;
@@ -183,8 +180,8 @@ bool QueryHWiNFOSharedMemory(CpuTempReading& out) {
 
     for (DWORD i = 0; i < read_cnt; ++i) {
         const auto* elem = reinterpret_cast<const HWiNFOReadingElementPrefix*>(base + read_off + static_cast<size_t>(i) * read_sz);
-        if (elem->tReading != 1) continue;  // 1 == SENSOR_TYPE_TEMP
-        if (!std::isfinite(elem->Value) || elem->Value < 10.0 || elem->Value > 125.0) continue;
+        if (elem->tReading != 1) continue;
+        if (!std::isfinite(elem->Value) || elem->Value < 20.0 || elem->Value > 125.0) continue;
 
         const size_t label_len = strnlen(elem->szLabelOrig, sizeof(elem->szLabelOrig));
         const std::string_view label(elem->szLabelOrig, label_len);
@@ -268,7 +265,7 @@ int32_t QueryHardwareMonitorWmi(IWbemServices* svc, std::vector<int32_t>& out_co
             else if (v_val.vt == VT_R8) temp = v_val.dblVal;
             else if (v_val.vt == VT_I4) temp = static_cast<double>(v_val.lVal);
 
-            if (std::isfinite(temp) && temp >= 10.0 && temp <= 125.0) {
+            if (std::isfinite(temp) && temp >= 20.0 && temp <= 125.0) {
                 const std::wstring_view name(v_name.bstrVal);
                 const int32_t c = static_cast<int32_t>(std::lround(temp));
                 if (ContainsIWide(name, L"CPU Package") ||
@@ -291,55 +288,15 @@ int32_t QueryHardwareMonitorWmi(IWbemServices* svc, std::vector<int32_t>& out_co
     return preferred_pkg >= 0 ? preferred_pkg : max_core;
 }
 
-int32_t QueryAcpiWmi(IWbemServices* svc) {
-    if (svc == nullptr) return -1;
-    BSTR lang = SysAllocString(L"WQL");
-    BSTR query = SysAllocString(L"SELECT CurrentTemperature FROM MSAcpi_ThermalZoneTemperature");
-    if (lang == nullptr || query == nullptr) {
-        if (lang) SysFreeString(lang);
-        if (query) SysFreeString(query);
-        return -1;
-    }
-
-    Microsoft::WRL::ComPtr<IEnumWbemClassObject> enumerator;
-    const HRESULT hr = svc->ExecQuery(
-        lang, query, WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY, nullptr, enumerator.GetAddressOf()
-    );
-    SysFreeString(lang);
-    SysFreeString(query);
-    if (FAILED(hr) || !enumerator) return -1;
-
-    int32_t best_c = -1;
-    for (;;) {
-        Microsoft::WRL::ComPtr<IWbemClassObject> obj;
-        ULONG returned = 0;
-        if (FAILED(enumerator->Next(250, 1, obj.GetAddressOf(), &returned)) || returned == 0 || !obj) break;
-
-        VARIANT v_temp{};
-        VariantInit(&v_temp);
-        if (SUCCEEDED(obj->Get(L"CurrentTemperature", 0, &v_temp, nullptr, nullptr))) {
-            uint32_t raw = 0;
-            if (v_temp.vt == VT_I4 && v_temp.lVal > 0) raw = static_cast<uint32_t>(v_temp.lVal);
-            else if (v_temp.vt == VT_UI4) raw = v_temp.ulVal;
-            const int32_t c = DeciKelvinToCelsius(raw);
-            if (c >= 10 && c <= 125 && c > best_c) best_c = c;
-        }
-        VariantClear(&v_temp);
-    }
-    return best_c;
-}
-
 }  // namespace
 
 struct CpuTempMonitor::Impl {
     bool com_initialized = false;
     bool locator_ready = false;
     uint32_t sample_ticks = 0;
-    bool acpi_unavailable = false;
     Microsoft::WRL::ComPtr<IWbemLocator> locator;
     Microsoft::WRL::ComPtr<IWbemServices> lhm_svc;
     Microsoft::WRL::ComPtr<IWbemServices> ohm_svc;
-    Microsoft::WRL::ComPtr<IWbemServices> acpi_svc;
 
     void EnsureInit() {
         ++sample_ticks;
@@ -350,20 +307,15 @@ struct CpuTempMonitor::Impl {
         }
         if (!locator) return;
 
-        // Connect immediately on first call, and retry LHM/OHM every 15 ticks in case user launches them later
-        if (sample_ticks == 1 || (!lhm_svc && !ohm_svc && (sample_ticks % 15 == 0))) {
+        if (sample_ticks == 1 || (!lhm_svc && !ohm_svc && (sample_ticks % 20 == 0))) {
             if (!lhm_svc) lhm_svc = ConnectWmiNamespace(locator.Get(), L"ROOT\\LibreHardwareMonitor");
             if (!lhm_svc && !ohm_svc) ohm_svc = ConnectWmiNamespace(locator.Get(), L"ROOT\\OpenHardwareMonitor");
-        }
-        if (sample_ticks == 1 && !acpi_svc) {
-            acpi_svc = ConnectWmiNamespace(locator.Get(), L"ROOT\\WMI");
         }
     }
 
     ~Impl() {
         lhm_svc.Reset();
         ohm_svc.Reset();
-        acpi_svc.Reset();
         locator.Reset();
         if (com_initialized) CoUninitialize();
     }
@@ -376,18 +328,15 @@ CpuTempMonitor::~CpuTempMonitor() {
 }
 
 CpuTempReading CpuTempMonitor::Sample(int32_t pdh_fallback_c) {
+    (void)pdh_fallback_c;  // Deliberately ignore inaccurate ACPI/PDH thermal zones
     CpuTempReading out{};
 
-    // Tier 1: Core Temp Shared Memory
     if (QueryCoreTempSharedMemory(out)) return out;
-
-    // Tier 2: HWiNFO Shared Memory
     if (QueryHWiNFOSharedMemory(out)) return out;
 
     if (impl_ == nullptr) return out;
     impl_->EnsureInit();
 
-    // Tier 3: LibreHardwareMonitor WMI
     if (impl_->lhm_svc) {
         const int32_t c = QueryHardwareMonitorWmi(impl_->lhm_svc.Get(), out.core_temps_c);
         if (c >= 0) {
@@ -396,7 +345,6 @@ CpuTempReading CpuTempMonitor::Sample(int32_t pdh_fallback_c) {
             return out;
         }
     }
-    // Tier 4: OpenHardwareMonitor WMI
     if (impl_->ohm_svc) {
         const int32_t c = QueryHardwareMonitorWmi(impl_->ohm_svc.Get(), out.core_temps_c);
         if (c >= 0) {
@@ -404,21 +352,6 @@ CpuTempReading CpuTempMonitor::Sample(int32_t pdh_fallback_c) {
             out.source = "OpenHardwareMonitor";
             return out;
         }
-    }
-    // Tier 5: ACPI WMI (stop hammering WmiPrvSE if motherboard exposes no ACPI thermal zone)
-    if (impl_->acpi_svc && !impl_->acpi_unavailable) {
-        const int32_t c = QueryAcpiWmi(impl_->acpi_svc.Get());
-        if (c >= 0) {
-            out.temp_c = c;
-            out.source = "ACPI WMI";
-            return out;
-        }
-        impl_->acpi_unavailable = true;
-    }
-    // Tier 6: PDH Thermal Zone
-    if (pdh_fallback_c >= 10 && pdh_fallback_c <= 125) {
-        out.temp_c = pdh_fallback_c;
-        out.source = "ACPI Thermal Zone";
     }
     return out;
 }

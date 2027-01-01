@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-project(TaskBai VERSION 1.4.4 LANGUAGES CXX)
+project(TaskBai VERSION 1.5.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -86,6 +86,10 @@ add_executable(TaskBai WIN32
     src/nt_snapshot.cpp
     src/net_etw.hpp
     src/net_etw.cpp
+    src/net_connections.hpp
+    src/net_connections.cpp
+    src/process_inspector.hpp
+    src/process_inspector.cpp
     src/gpu_monitor.hpp
     src/gpu_monitor.cpp
     src/cpu_temp.hpp
@@ -125,6 +129,9 @@ target_link_libraries(TaskBai PRIVATE
     pdh
     powrprof
     iphlpapi
+    ws2_32
+    wintrust
+    crypt32
     version
     winhttp
     bcrypt
