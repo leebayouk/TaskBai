@@ -3,12 +3,12 @@
 #include "process_control.hpp"
 
 #include <windows.h>
-#include <bcrypt.h>
-#include <mscat.h>
-#include <softpub.h>
-#include <tlhelp32.h>
 #include <wincrypt.h>
 #include <wintrust.h>
+#include <softpub.h>
+#include <mscat.h>
+#include <bcrypt.h>
+#include <tlhelp32.h>
 
 #include <algorithm>
 #include <cstring>
@@ -111,7 +111,7 @@ std::string ExtractSignerCommonName(const std::wstring& path) {
     if (!CryptQueryObject(
             CERT_QUERY_OBJECT_FILE,
             path.c_str(),
-            CERT_QUERY_CONTENT_FLAG_PKCS7_SIGNED_EMBEDDED,
+            CERT_QUERY_CONTENT_FLAG_PKCS7_SIGNED_EMBED | CERT_QUERY_CONTENT_FLAG_PKCS7_SIGNED,
             CERT_QUERY_FORMAT_FLAG_BINARY,
             0, &encoding, &content_type, &format_type,
             &store, &msg, nullptr)) {

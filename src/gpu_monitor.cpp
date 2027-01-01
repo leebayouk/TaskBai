@@ -127,9 +127,7 @@ struct GpuMonitor::Impl {
         if (PdhAddEnglishCounterW(pdh_query, L"\\GPU Process Memory(*)\\Dedicated Usage", 0, &vram_proc_counter) != ERROR_SUCCESS) {
             vram_proc_counter = nullptr;
         }
-        if (PdhAddEnglishCounterW(pdh_query, L"\\Thermal Zone Information(*)\\Temperature", 0, &thermal_counter) != ERROR_SUCCESS) {
-        }
-        if (gpu_counter == nullptr && vram_proc_counter == nullptr && thermal_counter == nullptr) {
+        if (gpu_counter == nullptr && vram_proc_counter == nullptr) {
             PdhCloseQuery(pdh_query); pdh_query = nullptr; return;
         }
         PdhCollectQueryData(pdh_query);

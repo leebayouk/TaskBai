@@ -1720,9 +1720,9 @@ void Application::DrawDashboardTab(const SystemSnapshot* snap) {
                 // Centered uniform Type badge matching centered Type header
                 ImGui::TableNextColumn();
                 {
-                    const float avail_w = ImGui::GetContentRegionAvail().x;
-                    const float bw = std::min(78.0f, std::max(28.0f, avail_w));
-                    const float off_x = std::max(0.0f, (avail_w - bw) * 0.5f);
+                    const float cell_avail_w = ImGui::GetContentRegionAvail().x;
+                    const float bw = std::min(78.0f, std::max(28.0f, cell_avail_w));
+                    const float off_x = std::max(0.0f, (cell_avail_w - bw) * 0.5f);
                     ImGui::SetCursorPos(ImVec2(ImGui::GetCursorPosX() + off_x, ImGui::GetCursorPosY() + (kSelH - 20.0f) * 0.5f));
                     if (p.is_app) DrawFixedBadge("App", bw, 20.0f, ok_bg, ok_fg);
                     else DrawFixedBadge("Background", bw, 20.0f, bg_pill_bg, bg_pill_fg);
@@ -1750,9 +1750,9 @@ void Application::DrawDashboardTab(const SystemSnapshot* snap) {
                 // Centered End button matching centered Action header
                 ImGui::TableNextColumn();
                 {
-                    const float avail_w = ImGui::GetContentRegionAvail().x;
-                    const float end_w = std::min(44.0f, std::max(28.0f, avail_w));
-                    const float off_x = std::max(0.0f, (avail_w - end_w) * 0.5f);
+                    const float cell_avail_w = ImGui::GetContentRegionAvail().x;
+                    const float end_w = std::min(44.0f, std::max(28.0f, cell_avail_w));
+                    const float off_x = std::max(0.0f, (cell_avail_w - end_w) * 0.5f);
                     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4.0f, 1.0f));
                     ImGui::SetCursorPos(ImVec2(ImGui::GetCursorPosX() + off_x, ImGui::GetCursorPosY() + (kSelH - 20.0f) * 0.5f));
                     if (ImGui::Button("End", ImVec2(end_w, 20.0f))) {
