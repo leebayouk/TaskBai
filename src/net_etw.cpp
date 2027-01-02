@@ -62,7 +62,7 @@ void __stdcall NetworkEtwTracker::StaticEventCallback(void* event_record_ptr) {
 }
 
 void NetworkEtwTracker::OnEventRecord(void* event_record_ptr) {
-    if (stopping_.load(std::memory_order_relaxed)) return;
+    if (stopping_.load(std::memory_order_relaxed) || !capture_enabled_.load(std::memory_order_relaxed)) return;
     const auto* rec = static_cast<const EVENT_RECORD*>(event_record_ptr);
     const GUID& prov = rec->EventHeader.ProviderId;
     if (!IsEqualGuidBytes(prov, kTcpIpGuid) && !IsEqualGuidBytes(prov, kUdpIpGuid)) {

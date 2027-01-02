@@ -690,6 +690,7 @@ void Application::SyncPollingScope() {
     const bool want_sensors = (active_tab_ == ActiveTab::Performance ||
                                active_tab_ == ActiveTab::Hardware);
     snapshot_engine_.SetGpuPollingScope(want_gpu_pdh, want_sensors);
+    snapshot_engine_.SetNetEtwCaptureEnabled(active_tab_ == ActiveTab::Processes && !window_.IsMinimized());
 }
 
 void Application::HandleKeyboardShortcuts(const SystemSnapshot* snap) {
@@ -812,6 +813,7 @@ int Application::Run() {
         const bool hidden_tray = window_.IsHiddenToTray();
         snapshot_engine_.SetWindowMinimized(minimized && !hidden_tray);
         snapshot_engine_.SetTrayOnlyMode(hidden_tray);
+        snapshot_engine_.SetNetEtwCaptureEnabled(active_tab_ == ActiveTab::Processes && !minimized);
 
         const auto latest = snapshot_engine_.LatestSnapshot();
         if (latest != nullptr && latest->sequence != last_tray_sequence_) {
@@ -1720,7 +1722,6 @@ void Application::DrawDashboardTab(const SystemSnapshot* snap) {
                     selected_pid_ = p.pid;
                     has_selection_ = true;
                     if (ImGui::MenuItem("Properties & Signature...")) OpenProcessInspector(p.pid, p.display_name, p.name);
-                    if (ImGui::MenuItem("Properties & Signature...")) OpenProcessInspector(p.pid, p.display_name, p.name);
                     ImGui::Separator();
                     if (ImGui::MenuItem("Open File Location")) SetStatusBanner(OpenTargetFileLocation(p.pid));
                     ImGui::Separator();
@@ -1886,9 +1887,11 @@ void Application::RebuildDisplayRows(const SystemSnapshot& snap) {
 
     auto matches_filter = [&](const ProcessEntry& p) -> bool {
         if (filter.empty()) return true;
+        char pid_s[16]{};
+        std::snprintf(pid_s, sizeof(pid_s), "%u", p.pid);
         return ContainsIgnoreCaseAscii(p.display_name, filter) ||
                ContainsIgnoreCaseAscii(p.name, filter) ||
-               ContainsIgnoreCaseAscii(std::to_string(p.pid), filter);
+               ContainsIgnoreCaseAscii(pid_s, filter);
     };
 
     const auto& procs = snap.processes;
@@ -2074,9 +2077,11 @@ void Application::DrawProcessesTab(const SystemSnapshot* snap) {
         if (active_sel == nullptr) has_selection_ = false;
     }
     const float footer_reserve = (active_sel != nullptr) ? 44.0f : 4.0f;
-    constexpr float kUniformRowH = 28.0f;
+    const float line_h_proc = ImGui::GetTextLineHeight();
+    const float kSelH = std::max(20.0f, std::ceil(line_h_proc + 2.0f));
+    const float kUniformRowH = kSelH + 8.0f;
 
-    ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(9.0f, 5.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(9.0f, 4.0f));
     if (ImGui::BeginTable("##ProcessTable", col_count, tf, ImVec2(0.0f, ImGui::GetContentRegionAvail().y - footer_reserve))) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch | ImGuiTableColumnFlags_DefaultSort, 0.0f, static_cast<ImGuiID>(ProcessSortColumn::Name));
@@ -2104,7 +2109,7 @@ void Application::DrawProcessesTab(const SystemSnapshot* snap) {
         const double total_phys = snap->memory.total_phys_bytes > 0 ? static_cast<double>(snap->memory.total_phys_bytes) : 1.0;
 
         ImGuiListClipper clipper;
-        clipper.Begin(static_cast<int>(display_rows_.size()), kUniformRowH);
+        clipper.Begin(static_cast<int>(display_rows_.size()));
         while (clipper.Step()) {
             for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row) {
                 const DisplayRow& dr = display_rows_[static_cast<size_t>(row)];
@@ -2118,7 +2123,7 @@ void Application::DrawProcessesTab(const SystemSnapshot* snap) {
                                   dr.group_count);
                     if (font_bold_ != nullptr) ImGui::PushFont(font_bold_);
                     ImGui::PushStyleColor(ImGuiCol_Text, accent);
-                    if (ImGui::Selectable(hdr, false, ImGuiSelectableFlags_SpanAllColumns, ImVec2(0.0f, 20.0f))) {
+                    if (ImGui::Selectable(hdr, false, ImGuiSelectableFlags_SpanAllColumns, ImVec2(0.0f, kSelH))) {
                         if (dr.is_apps_group) apps_expanded_ = !apps_expanded_;
                         else bg_expanded_ = !bg_expanded_;
                         rows_dirty_ = true;
@@ -2142,7 +2147,7 @@ void Application::DrawProcessesTab(const SystemSnapshot* snap) {
                     const ImVec2 cell_start = ImGui::GetCursorPos();
                     const ImVec2 cell_scr = ImGui::GetCursorScreenPos();
                     const bool expanded = (expanded_clusters_.count(dr.cluster_key) > 0);
-                    if (ImGui::Selectable("##cluster", false, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap, ImVec2(0.0f, kUniformRowH - 8.0f))) {
+                    if (ImGui::Selectable("##cluster", false, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap, ImVec2(0.0f, kSelH))) {
                         if (expanded) expanded_clusters_.erase(dr.cluster_key);
                         else expanded_clusters_.insert(dr.cluster_key);
                         rows_dirty_ = true;
@@ -2165,7 +2170,7 @@ void Application::DrawProcessesTab(const SystemSnapshot* snap) {
                         ImGui::EndPopup();
                     }
 
-                    const float sel_h = kUniformRowH - 8.0f;
+                    const float sel_h = kSelH;
                     const float line_h = ImGui::GetTextLineHeight();
                     DrawChevronIcon(ImVec2(cell_scr.x + 6.0f, cell_scr.y + sel_h * 0.5f), expanded, ImGui::GetColorU32(ImGuiCol_TextDisabled));
                     ImGui::SetCursorPos(ImVec2(cell_start.x + 16.0f, cell_start.y + (sel_h - 16.0f) * 0.5f));
@@ -2221,7 +2226,7 @@ void Application::DrawProcessesTab(const SystemSnapshot* snap) {
                 const bool selected = (has_selection_ && selected_pid_ == p.pid);
                 const ImVec2 cell_start = ImGui::GetCursorPos();
 
-                if (ImGui::Selectable("##row", selected, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap | ImGuiSelectableFlags_AllowDoubleClick, ImVec2(0.0f, 20.0f))) {
+                if (ImGui::Selectable("##row", selected, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap | ImGuiSelectableFlags_AllowDoubleClick, ImVec2(0.0f, kSelH))) {
                     selected_pid_ = p.pid;
                     has_selection_ = true;
                     if (ImGui::IsMouseDoubleClicked(0)) {
@@ -2235,6 +2240,8 @@ void Application::DrawProcessesTab(const SystemSnapshot* snap) {
                 if (ImGui::BeginPopupContextItem("ProcCtx")) {
                     selected_pid_ = p.pid;
                     has_selection_ = true;
+                    if (ImGui::MenuItem("Properties & Signature...")) OpenProcessInspector(p.pid, p.display_name, p.name);
+                    ImGui::Separator();
                     if (ImGui::MenuItem("Open File Location")) SetStatusBanner(OpenTargetFileLocation(p.pid));
                     if (ImGui::MenuItem("Copy Full Path")) {
                         std::string path;
@@ -2267,8 +2274,8 @@ void Application::DrawProcessesTab(const SystemSnapshot* snap) {
                     ImGui::EndPopup();
                 }
 
-                const float sel_h = 20.0f;
-                const float line_h = ImGui::GetTextLineHeight();
+                const float sel_h = kSelH;
+                const float line_h = line_h_proc;
                 const float indent = static_cast<float>(dr.depth) * 14.0f + 10.0f;
                 ImGui::SetCursorPos(ImVec2(cell_start.x + indent, cell_start.y + (sel_h - 16.0f) * 0.5f));
                 if (ID3D11ShaderResourceView* icon_srv = icon_cache_.GetProcessIcon(p.pid, p.create_time); icon_srv != nullptr) {
@@ -2599,12 +2606,22 @@ void Application::DrawConnectionsTab(const SystemSnapshot* snap) {
 
     ImGui::Spacing();
 
-    // Build lightweight PID -> ProcessEntry lookup from latest snapshot
-    std::unordered_map<uint32_t, const ProcessEntry*> pid_map;
-    if (snap != nullptr) {
-        pid_map.reserve(snap->processes.size());
-        for (const auto& p : snap->processes) pid_map.emplace(p.pid, &p);
+    // Rebuild reusable PID -> process index map only when snapshot changes
+    if (snap != nullptr && conn_pid_map_seq_ != snap->sequence) {
+        conn_pid_map_.clear();
+        conn_pid_map_.reserve(snap->processes.size());
+        for (size_t i = 0; i < snap->processes.size(); ++i) {
+            conn_pid_map_.emplace(snap->processes[i].pid, i);
+        }
+        conn_pid_map_seq_ = snap->sequence;
     }
+
+    auto find_proc = [&](uint32_t pid) -> const ProcessEntry* {
+        if (snap == nullptr) return nullptr;
+        auto it = conn_pid_map_.find(pid);
+        if (it == conn_pid_map_.end() || it->second >= snap->processes.size()) return nullptr;
+        return &snap->processes[it->second];
+    };
 
     const std::string_view filter(filter_buf_);
     filtered_conn_indices_.clear();
@@ -2618,15 +2635,14 @@ void Application::DrawConnectionsTab(const SystemSnapshot* snap) {
         if (conn_filter_mode_ == ConnFilterMode::Listening && !c.is_listening) continue;
 
         if (!filter.empty()) {
-            const ProcessEntry* pe = nullptr;
-            if (auto it = pid_map.find(c.pid); it != pid_map.end()) pe = it->second;
+            const ProcessEntry* pe = find_proc(c.pid);
+            char num_s[32]{};
+            std::snprintf(num_s, sizeof(num_s), "%u %u %u", c.pid, c.local_port, c.remote_port);
             const bool match =
                 ContainsIgnoreCaseAscii(c.local_addr, filter) ||
                 ContainsIgnoreCaseAscii(c.remote_addr, filter) ||
                 ContainsIgnoreCaseAscii(c.state, filter) ||
-                ContainsIgnoreCaseAscii(std::to_string(c.pid), filter) ||
-                ContainsIgnoreCaseAscii(std::to_string(c.local_port), filter) ||
-                ContainsIgnoreCaseAscii(std::to_string(c.remote_port), filter) ||
+                ContainsIgnoreCaseAscii(num_s, filter) ||
                 (pe != nullptr && (ContainsIgnoreCaseAscii(pe->display_name, filter) || ContainsIgnoreCaseAscii(pe->name, filter)));
             if (!match) continue;
         }
@@ -2659,18 +2675,17 @@ void Application::DrawConnectionsTab(const SystemSnapshot* snap) {
         ImGui::TableNextColumn(); DrawAlignedTableHeader("##ch_rem", "Remote Endpoint", 0);
         ImGui::TableNextColumn(); DrawAlignedTableHeader("##ch_st", "State", 1);
 
-        constexpr float kRowH = 28.0f;
-        constexpr float kSelH = 20.0f;
         const float line_h = ImGui::GetTextLineHeight();
+        const float kSelH = std::max(20.0f, std::ceil(line_h + 2.0f));
+        const float kRowH = kSelH + 8.0f;
         const float text_off_y = (kSelH - line_h) * 0.5f;
 
         ImGuiListClipper clipper;
-        clipper.Begin(static_cast<int>(filtered_conn_indices_.size()), kRowH);
+        clipper.Begin(static_cast<int>(filtered_conn_indices_.size()));
         while (clipper.Step()) {
             for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row) {
                 const auto& c = conn_items_[filtered_conn_indices_[static_cast<size_t>(row)]];
-                const ProcessEntry* pe = nullptr;
-                if (auto it = pid_map.find(c.pid); it != pid_map.end()) pe = it->second;
+                const ProcessEntry* pe = find_proc(c.pid);
                 const std::string proc_label = pe != nullptr ? pe->display_name : (c.pid == 4 ? "System" : ("PID " + std::to_string(c.pid)));
 
                 char loc_buf[96]{}, rem_buf[96]{}, pid_buf[24]{};
@@ -3078,7 +3093,7 @@ void Application::DrawServicesTab() {
         }
 
         ImGuiListClipper svc_clipper;
-        svc_clipper.Begin(static_cast<int>(filtered_service_indices_.size()), 30.0f);
+        svc_clipper.Begin(static_cast<int>(filtered_service_indices_.size()));
         while (svc_clipper.Step()) {
         for (int row = svc_clipper.DisplayStart; row < svc_clipper.DisplayEnd; ++row) {
             const size_t i = filtered_service_indices_[static_cast<size_t>(row)];
@@ -3218,7 +3233,7 @@ void Application::DrawStartupTab() {
         }
 
         ImGuiListClipper stp_clipper;
-        stp_clipper.Begin(static_cast<int>(filtered_startup_indices_.size()), 30.0f);
+        stp_clipper.Begin(static_cast<int>(filtered_startup_indices_.size()));
         while (stp_clipper.Step()) {
         for (int row = stp_clipper.DisplayStart; row < stp_clipper.DisplayEnd; ++row) {
             const size_t i = filtered_startup_indices_[static_cast<size_t>(row)];

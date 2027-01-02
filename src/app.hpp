@@ -24,6 +24,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -215,6 +216,8 @@ private:
     std::vector<NetConnectionEntry> conn_items_;
     std::vector<size_t> filtered_conn_indices_;
     ConnFilterMode conn_filter_mode_ = ConnFilterMode::All;
+    uint64_t conn_pid_map_seq_ = 0;
+    std::unordered_map<uint32_t, size_t> conn_pid_map_;
 
     bool open_inspector_popup_ = false;
     uint32_t inspector_pid_ = 0;

@@ -53,6 +53,7 @@ private:
     LRESULT HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
     LRESULT HandleNcHitTest(HWND hwnd, LPARAM lparam) const;
     void SnapshotPlacement();
+    void ForceForeground();
 
     HINSTANCE instance_ = nullptr;
     HWND hwnd_ = nullptr;

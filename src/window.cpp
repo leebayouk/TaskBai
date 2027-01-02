@@ -113,6 +113,14 @@ bool AppWindow::Create(HINSTANCE instance, UINT activate_msg, bool start_minimiz
     SetWindowPos(hwnd_, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
     if (!dwm_native_round_) UpdateRoundedRegion(hwnd_);
 
+    // Allow non-elevated launches (e.g. Ctrl+Shift+Esc) to wake an elevated TaskBai instance across UIPI
+    if (activate_msg_ != 0) {
+        ChangeWindowMessageFilterEx(hwnd_, activate_msg_, MSGFLT_ALLOW, nullptr);
+    }
+    if (taskbar_created_msg_ != 0) {
+        ChangeWindowMessageFilterEx(hwnd_, taskbar_created_msg_, MSGFLT_ALLOW, nullptr);
+    }
+
     if (icon_small_ != nullptr) {
         tray_.Create(hwnd_, icon_small_, L"TaskBai");
     }
@@ -121,7 +129,8 @@ bool AppWindow::Create(HINSTANCE instance, UINT activate_msg, bool start_minimiz
         if (minimize_to_tray_) HideToTray();
         else ShowWindow(hwnd_, SW_SHOWMINIMIZED);
     } else {
-        ShowWindow(hwnd_, prefs.win_maximized ? SW_SHOWMAXIMIZED : SW_SHOWDEFAULT);
+        ShowWindow(hwnd_, prefs.win_maximized ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL);
+        ForceForeground();
     }
     UpdateWindow(hwnd_);
     SnapshotPlacement();
@@ -165,11 +174,49 @@ void AppWindow::HideToTray() {
     ShowWindow(hwnd_, SW_HIDE);
 }
 
+void AppWindow::ForceForeground() {
+    if (hwnd_ == nullptr || !IsWindow(hwnd_)) return;
+    if (SetForegroundWindow(hwnd_) && GetForegroundWindow() == hwnd_) {
+        BringWindowToTop(hwnd_);
+        return;
+    }
+
+    HWND fg = GetForegroundWindow();
+    const DWORD cur_tid = GetCurrentThreadId();
+    const DWORD fg_tid = (fg != nullptr) ? GetWindowThreadProcessId(fg, nullptr) : 0;
+
+    bool attached = false;
+    if (fg_tid != 0 && fg_tid != cur_tid) {
+        attached = (AttachThreadInput(fg_tid, cur_tid, TRUE) != FALSE);
+    }
+
+    BringWindowToTop(hwnd_);
+    SetForegroundWindow(hwnd_);
+    SetActiveWindow(hwnd_);
+
+    if (attached) {
+        AttachThreadInput(fg_tid, cur_tid, FALSE);
+    }
+
+    // Final z-order fallback if Windows still kept another window above us
+    if (GetForegroundWindow() != hwnd_ && !always_on_top_) {
+        SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+        SetWindowPos(hwnd_, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+        SetForegroundWindow(hwnd_);
+    }
+}
+
 void AppWindow::RestoreFromTray() {
     if (hwnd_ == nullptr) return;
     hidden_to_tray_ = false;
-    ShowWindow(hwnd_, IsIconic(hwnd_) ? SW_RESTORE : SW_SHOW);
-    SetForegroundWindow(hwnd_);
+    if (IsIconic(hwnd_)) {
+        ShowWindow(hwnd_, SW_RESTORE);
+    } else if (has_last_placement_ && last_placement_.showCmd == SW_SHOWMAXIMIZED) {
+        ShowWindow(hwnd_, SW_SHOWMAXIMIZED);
+    } else {
+        ShowWindow(hwnd_, SW_SHOW);
+    }
+    ForceForeground();
 }
 
 void AppWindow::SnapshotPlacement() {

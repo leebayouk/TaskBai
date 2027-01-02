@@ -21,6 +21,7 @@ public:
     bool Start();
     void Stop();
     bool IsActive() const noexcept { return active_.load(); }
+    void SetCaptureEnabled(bool enabled) noexcept { capture_enabled_.store(enabled, std::memory_order_relaxed); }
 
     // Atomically swaps and returns accumulated bytes per PID since the last drain.
     std::unordered_map<uint32_t, uint64_t> DrainBytes();
@@ -31,6 +32,7 @@ private:
 
     std::atomic<bool> active_{false};
     std::atomic<bool> stopping_{false};
+    std::atomic<bool> capture_enabled_{false};
     uint64_t session_handle_ = 0;
     uint64_t trace_handle_ = 0;
     std::thread worker_;

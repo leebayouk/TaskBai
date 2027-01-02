@@ -180,6 +180,7 @@ void SnapshotEngine::SetIntervalMs(uint32_t interval_ms) { interval_ms_.store(st
 void SnapshotEngine::SetPaused(bool paused) { paused_.store(paused); if (!paused) RequestImmediateRefresh(); }
 void SnapshotEngine::SetWindowMinimized(bool minimized) { const bool prev = minimized_.exchange(minimized); if (prev && !minimized) RequestImmediateRefresh(); }
 void SnapshotEngine::SetTrayOnlyMode(bool tray_only) { const bool prev = tray_only_.exchange(tray_only); if (prev && !tray_only) RequestImmediateRefresh(); }
+void SnapshotEngine::SetNetEtwCaptureEnabled(bool enabled) { net_etw_.SetCaptureEnabled(enabled); }
 void SnapshotEngine::SetGpuPollingScope(bool poll_gpu, bool poll_sensors) {
     const bool wg = poll_gpu_.exchange(poll_gpu), ws = poll_sensors_.exchange(poll_sensors);
     if ((!wg && poll_gpu) || (!ws && poll_sensors)) RequestImmediateRefresh();

@@ -106,6 +106,7 @@ public:
     void SetWindowMinimized(bool minimized);
     void SetTrayOnlyMode(bool tray_only);
     void SetGpuPollingScope(bool poll_gpu, bool poll_sensors);
+    void SetNetEtwCaptureEnabled(bool enabled);
 
     void RequestImmediateRefresh();
     std::shared_ptr<const SystemSnapshot> LatestSnapshot() const;
