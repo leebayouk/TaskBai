@@ -58,6 +58,8 @@ struct GpuMonitor::Impl {
     PDH_HQUERY pdh_query = nullptr;
     PDH_HCOUNTER gpu_counter = nullptr;
     PDH_HCOUNTER vram_proc_counter = nullptr;
+    PDH_HCOUNTER disk_read_counter = nullptr;
+    PDH_HCOUNTER disk_write_counter = nullptr;
     bool pdh_primed = false;
     uint32_t pdh_fail_count = 0;
     uint32_t sample_count = 0;
@@ -65,6 +67,8 @@ struct GpuMonitor::Impl {
     // Reusable PDH scratch buffers (avoid per-second heap churn)
     std::vector<uint8_t> gpu_buf;
     std::vector<uint8_t> vram_buf;
+    std::vector<uint8_t> disk_read_buf;
+    std::vector<uint8_t> disk_write_buf;
 
     HMODULE adl_dll = nullptr;
     bool adl_created = false;
@@ -114,6 +118,8 @@ struct GpuMonitor::Impl {
             pdh_query = nullptr;
             gpu_counter = nullptr;
             vram_proc_counter = nullptr;
+            disk_read_counter = nullptr;
+            disk_write_counter = nullptr;
             pdh_primed = false;
         }
         InitPdh();
@@ -127,7 +133,13 @@ struct GpuMonitor::Impl {
         if (PdhAddEnglishCounterW(pdh_query, L"\\GPU Process Memory(*)\\Dedicated Usage", 0, &vram_proc_counter) != ERROR_SUCCESS) {
             vram_proc_counter = nullptr;
         }
-        if (gpu_counter == nullptr && vram_proc_counter == nullptr) {
+        if (PdhAddEnglishCounterW(pdh_query, L"\\PhysicalDisk(*)\\Disk Read Bytes/sec", 0, &disk_read_counter) != ERROR_SUCCESS) {
+            disk_read_counter = nullptr;
+        }
+        if (PdhAddEnglishCounterW(pdh_query, L"\\PhysicalDisk(*)\\Disk Write Bytes/sec", 0, &disk_write_counter) != ERROR_SUCCESS) {
+            disk_write_counter = nullptr;
+        }
+        if (gpu_counter == nullptr && vram_proc_counter == nullptr && disk_read_counter == nullptr && disk_write_counter == nullptr) {
             PdhCloseQuery(pdh_query); pdh_query = nullptr; return;
         }
         PdhCollectQueryData(pdh_query);
@@ -271,6 +283,41 @@ GpuLiveMetrics GpuMonitor::Sample(bool include_sensors) {
                     }
                 }
             }
+        }
+
+        if (include_sensors && (impl_->disk_read_counter != nullptr || impl_->disk_write_counter != nullptr)) {
+            std::unordered_map<std::string, DiskDriveSample> disk_map;
+            auto poll_disk = [&](PDH_HCOUNTER ctr, std::vector<uint8_t>& buf, bool is_read) {
+                if (ctr == nullptr) return;
+                DWORD bsz = 0, cnt = 0;
+                if (PdhGetFormattedCounterArrayW(ctr, PDH_FMT_DOUBLE, &bsz, &cnt, nullptr) != static_cast<PDH_STATUS>(PDH_MORE_DATA) ||
+                    bsz == 0 || bsz >= 4 * 1024 * 1024) {
+                    return;
+                }
+                if (buf.size() < bsz) buf.resize(bsz);
+                auto* items = reinterpret_cast<PDH_FMT_COUNTERVALUE_ITEM_W*>(buf.data());
+                if (PdhGetFormattedCounterArrayW(ctr, PDH_FMT_DOUBLE, &bsz, &cnt, items) != ERROR_SUCCESS) return;
+                for (DWORD i = 0; i < cnt; ++i) {
+                    if (items[i].FmtValue.CStatus != ERROR_SUCCESS || items[i].szName == nullptr) continue;
+                    if (std::wcscmp(items[i].szName, L"_Total") == 0) continue;
+                    const double v = items[i].FmtValue.doubleValue;
+                    if (!std::isfinite(v) || v < 0.0) continue;
+                    std::string name = WideToUtf8Z(items[i].szName);
+                    if (name.empty()) continue;
+                    auto& entry = disk_map[name];
+                    entry.name = name;
+                    if (is_read) entry.read_bps = v;
+                    else entry.write_bps = v;
+                }
+            };
+            poll_disk(impl_->disk_read_counter, impl_->disk_read_buf, true);
+            poll_disk(impl_->disk_write_counter, impl_->disk_write_buf, false);
+
+            out.per_disk.reserve(disk_map.size());
+            for (auto& kv : disk_map) out.per_disk.push_back(std::move(kv.second));
+            std::sort(out.per_disk.begin(), out.per_disk.end(), [](const DiskDriveSample& a, const DiskDriveSample& b) {
+                return a.name < b.name;
+            });
         }
     }
 

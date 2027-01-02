@@ -208,10 +208,12 @@ void AppWindow::ForceForeground() {
 
 void AppWindow::RestoreFromTray() {
     if (hwnd_ == nullptr) return;
+    const bool was_hidden = hidden_to_tray_ || (IsIconic(hwnd_) != FALSE);
     hidden_to_tray_ = false;
+    if (was_hidden) pending_tray_restore_ = true;
     if (IsIconic(hwnd_)) {
         ShowWindow(hwnd_, SW_RESTORE);
-    } else if (has_last_placement_ && last_placement_.showCmd == SW_SHOWMAXIMIZED) {
+    } else if (!mini_mode_ && has_last_placement_ && last_placement_.showCmd == SW_SHOWMAXIMIZED) {
         ShowWindow(hwnd_, SW_SHOWMAXIMIZED);
     } else {
         ShowWindow(hwnd_, SW_SHOW);
@@ -219,8 +221,37 @@ void AppWindow::RestoreFromTray() {
     ForceForeground();
 }
 
+bool AppWindow::ConsumePendingTrayRestore() {
+    if (!pending_tray_restore_) return false;
+    pending_tray_restore_ = false;
+    return true;
+}
+
+void AppWindow::SetMiniMode(bool enabled) {
+    if (hwnd_ == nullptr || mini_mode_ == enabled) return;
+    mini_mode_ = enabled;
+    const int dpi = static_cast<int>(current_dpi_ >= 72 ? current_dpi_ : 96u);
+    if (enabled) {
+        mini_prev_topmost_ = always_on_top_;
+        mini_restore_maximized_ = IsMaximized();
+        if (mini_restore_maximized_) ShowWindow(hwnd_, SW_RESTORE);
+        GetWindowRect(hwnd_, &mini_restore_rect_);
+        const int w = MulDiv(420, dpi, 96);
+        const int h = MulDiv(44, dpi, 96);
+        SetAlwaysOnTop(true);
+        SetWindowPos(hwnd_, HWND_TOPMOST, mini_restore_rect_.left, mini_restore_rect_.top, w, h, SWP_SHOWWINDOW);
+    } else {
+        SetAlwaysOnTop(mini_prev_topmost_);
+        const int rw = std::max(kMinWidth, static_cast<int>(mini_restore_rect_.right - mini_restore_rect_.left));
+        const int rh = std::max(kMinHeight, static_cast<int>(mini_restore_rect_.bottom - mini_restore_rect_.top));
+        SetWindowPos(hwnd_, mini_prev_topmost_ ? HWND_TOPMOST : HWND_NOTOPMOST,
+                     mini_restore_rect_.left, mini_restore_rect_.top, rw, rh, SWP_SHOWWINDOW);
+        if (mini_restore_maximized_) ShowWindow(hwnd_, SW_SHOWMAXIMIZED);
+    }
+}
+
 void AppWindow::SnapshotPlacement() {
-    if (hwnd_ == nullptr || !IsWindow(hwnd_)) return;
+    if (hwnd_ == nullptr || !IsWindow(hwnd_) || mini_mode_) return;
     WINDOWPLACEMENT wp{};
     wp.length = sizeof(wp);
     if (GetWindowPlacement(hwnd_, &wp)) {
@@ -358,8 +389,8 @@ LRESULT AppWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpar
         case WM_GETMINMAXINFO: {
             auto* mmi = reinterpret_cast<MINMAXINFO*>(lparam);
             const int dpi = static_cast<int>(current_dpi_ >= 72 ? current_dpi_ : 96u);
-            int min_w = MulDiv(kMinWidth, dpi, 96);
-            int min_h = MulDiv(kMinHeight, dpi, 96);
+            int min_w = MulDiv(mini_mode_ ? 340 : kMinWidth, dpi, 96);
+            int min_h = MulDiv(mini_mode_ ? 40 : kMinHeight, dpi, 96);
             HMONITOR mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
             MONITORINFO mi{};
             mi.cbSize = sizeof(mi);

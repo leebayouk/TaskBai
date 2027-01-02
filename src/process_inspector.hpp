@@ -1,5 +1,7 @@
 #pragma once
 
+#include "net_connections.hpp"
+
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -24,6 +26,8 @@ struct ProcessInspection {
     std::string sig_status_text;
     std::string signer_name;
     std::vector<std::string> loaded_modules;
+    std::vector<NetConnectionEntry> active_sockets;
+    std::vector<std::string> env_vars;
 };
 
 ProcessInspection InspectProcessDetails(uint32_t pid);

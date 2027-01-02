@@ -163,6 +163,8 @@ private:
     uint64_t prev_net_in_ = 0;
     uint64_t prev_net_out_ = 0;
     bool has_prev_net_ = false;
+    struct PrevAdapterCounters { uint64_t in_octets = 0; uint64_t out_octets = 0; };
+    std::unordered_map<uint64_t, PrevAdapterCounters> prev_adapters_;
     uint64_t prev_qpc_ = 0;
     uint64_t qpc_freq_ = 1;
     uint64_t sequence_ = 0;

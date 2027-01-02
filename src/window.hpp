@@ -24,6 +24,7 @@ public:
     HINSTANCE Instance() const noexcept { return instance_; }
     bool ConsumePendingResize(uint32_t& out_width, uint32_t& out_height);
     bool ConsumePendingDpi(uint32_t& out_dpi);
+    bool ConsumePendingTrayRestore();
     uint32_t CurrentDpi() const noexcept { return current_dpi_; }
 
     bool IsMinimized() const noexcept;
@@ -31,6 +32,8 @@ public:
     bool IsFocused() const noexcept { return focused_; }
     bool IsAlwaysOnTop() const noexcept { return always_on_top_; }
     void SetAlwaysOnTop(bool enabled);
+    bool IsMiniMode() const noexcept { return mini_mode_; }
+    void SetMiniMode(bool enabled);
     void SetDarkMode(bool dark) const;
 
     void UpdateTrayTelemetry(double cpu_percent, const wchar_t* tip);
@@ -74,6 +77,11 @@ private:
     bool minimize_to_tray_ = true;
     bool hidden_to_tray_ = false;
     bool dwm_native_round_ = false;
+    bool pending_tray_restore_ = false;
+    bool mini_mode_ = false;
+    bool mini_prev_topmost_ = false;
+    RECT mini_restore_rect_{};
+    bool mini_restore_maximized_ = false;
     int title_bar_height_ = 40;
     int title_bar_buttons_width_ = 160;
     int title_interactive_left_ = 0;

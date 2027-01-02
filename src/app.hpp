@@ -5,12 +5,14 @@
 #include "hardware_info.hpp"
 #include "icon_cache.hpp"
 #include "ifeo.hpp"
+#include "locked_file_finder.hpp"
 #include "net_connections.hpp"
 #include "nt_snapshot.hpp"
-#include "process_inspector.hpp"
 #include "prefs.hpp"
 #include "privileges.hpp"
 #include "process_control.hpp"
+#include "process_inspector.hpp"
+#include "process_rules.hpp"
 #include "process_utils.hpp"
 #include "services_manager.hpp"
 #include "startup_manager.hpp"
@@ -37,6 +39,7 @@ enum class ActiveTab {
     Processes,
     Performance,
     Connections,
+    Tools,
     Hardware,
     Services,
     Startup,
@@ -143,7 +146,14 @@ private:
     void SyncPollingScope();
     void HandleKeyboardShortcuts(const SystemSnapshot* snap);
     bool UpdateSmoothMeters(const SystemSnapshot* snap);
+    void LoadWatchdogRulesFromDisk();
+    void SaveWatchdogRulesToDisk();
+    void EnforceWatchdogRules(const SystemSnapshot* snap);
+    void OpenWatchdogRulePrefill(const std::string& exe_name);
+    void ResetTableLayouts();
+
     void RenderFrame();
+    void DrawMiniMonitorBar(const SystemSnapshot* snap);
     void DrawTitleBar(const SystemSnapshot* snap);
     void DrawSidebar(const SystemSnapshot* snap);
     void DrawActionToolbar(const SystemSnapshot* snap);
@@ -151,6 +161,7 @@ private:
     void DrawProcessesTab(const SystemSnapshot* snap);
     void DrawPerformanceTab(const SystemSnapshot* snap);
     void DrawConnectionsTab(const SystemSnapshot* snap);
+    void DrawToolsTab(const SystemSnapshot* snap);
     void DrawHardwareTab(const SystemSnapshot* snap);
     void DrawServicesTab();
     void StartServiceActionAsync(int op, std::wstring service_name);
@@ -219,10 +230,34 @@ private:
     uint64_t conn_pid_map_seq_ = 0;
     std::unordered_map<uint32_t, size_t> conn_pid_map_;
 
+    // Tools: Locked File Finder
+    char lock_path_buf_[512]{};
+    LockQueryResult lock_result_{};
+    bool lock_has_queried_ = false;
+
+    // Tools: Process Watchdog Rules
+    std::string rules_path_;
+    std::vector<ProcessRule> watchdog_rules_;
+    uint64_t last_watchdog_seq_ = 0;
+    uint32_t watchdog_applied_total_ = 0;
+    std::unordered_map<uint32_t, int64_t> watchdog_applied_pids_;
+    char rule_exe_buf_[128]{};
+    bool rule_set_pri_ = true;
+    int rule_pri_idx_ = 4;  // High
+    bool rule_set_aff_ = false;
+    uint64_t rule_aff_mask_ = 0;
+    bool rule_set_eco_ = false;
+    bool rule_eco_enable_ = true;
+    std::string tools_message_;
+    bool tools_ok_ = true;
+
+    // Process Inspector v2
     bool open_inspector_popup_ = false;
     uint32_t inspector_pid_ = 0;
     std::string inspector_display_name_;
     std::string inspector_image_name_;
+    char inspector_mod_filter_[96]{};
+    char inspector_env_filter_[96]{};
     std::atomic<bool> inspector_loading_{false};
     std::mutex inspector_mutex_;
     bool inspector_ready_ = false;

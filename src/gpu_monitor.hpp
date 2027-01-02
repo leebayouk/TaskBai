@@ -3,8 +3,15 @@
 #include <cstdint>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace taskbai {
+
+struct DiskDriveSample {
+    std::string name;
+    double read_bps = 0.0;
+    double write_bps = 0.0;
+};
 
 struct GpuLiveMetrics {
     bool available = false;
@@ -26,6 +33,7 @@ struct GpuLiveMetrics {
 
     std::unordered_map<uint32_t, double> per_pid_gpu_percent;
     std::unordered_map<uint32_t, uint64_t> per_pid_vram_bytes;
+    std::vector<DiskDriveSample> per_disk;
 };
 
 class GpuMonitor {

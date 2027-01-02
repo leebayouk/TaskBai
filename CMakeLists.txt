@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-project(TaskBai VERSION 1.5.2 LANGUAGES CXX)
+project(TaskBai VERSION 2.0.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -48,6 +48,8 @@ add_library(taskbai_core STATIC
     src/metrics.cpp
     src/process_utils.hpp
     src/process_utils.cpp
+    src/process_rules.hpp
+    src/process_rules.cpp
     src/ifeo_utils.hpp
     src/ifeo_utils.cpp
     src/smbios_parser.hpp
@@ -70,6 +72,16 @@ add_executable(TaskBai WIN32
     src/main.cpp
     src/app.hpp
     src/app.cpp
+    src/ui_widgets.hpp
+    src/ui_widgets.cpp
+    src/ui_dashboard.cpp
+    src/ui_processes.cpp
+    src/ui_performance.cpp
+    src/ui_connections.cpp
+    src/ui_tools.cpp
+    src/ui_hardware.cpp
+    src/ui_services_startup.cpp
+    src/ui_settings.cpp
     src/window.hpp
     src/window.cpp
     src/tray_icon.hpp
@@ -88,6 +100,8 @@ add_executable(TaskBai WIN32
     src/net_etw.cpp
     src/net_connections.hpp
     src/net_connections.cpp
+    src/locked_file_finder.hpp
+    src/locked_file_finder.cpp
     src/process_inspector.hpp
     src/process_inspector.cpp
     src/gpu_monitor.hpp
@@ -132,6 +146,8 @@ target_link_libraries(TaskBai PRIVATE
     ws2_32
     wintrust
     crypt32
+    rstrtmgr
+    comdlg32
     version
     winhttp
     bcrypt
@@ -152,7 +168,7 @@ endif()
 
 if(TASKBAI_BUILD_TESTS)
     enable_testing()
-    foreach(test_name cmdline metrics process_utils ifeo smbios updater)
+    foreach(test_name cmdline metrics process_utils process_rules ifeo smbios updater)
         add_executable(TaskBai_${test_name}_tests tests/test_${test_name}.cpp)
         target_link_libraries(TaskBai_${test_name}_tests PRIVATE taskbai_core)
         if(MSVC)

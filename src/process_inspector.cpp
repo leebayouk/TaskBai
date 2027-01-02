@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <string_view>
 #include <vector>
 
 namespace taskbai {
@@ -278,6 +279,72 @@ std::vector<std::string> EnumerateLoadedModules(uint32_t pid) {
     return mods;
 }
 
+std::vector<std::string> ReadProcessEnvironmentVars(uint32_t pid) {
+    std::vector<std::string> env_list;
+    using NtQueryInformationProcessFn = LONG(__stdcall*)(HANDLE, ULONG, PVOID, ULONG, PULONG);
+    struct NtPbi { PVOID Reserved1; PVOID PebBaseAddress; PVOID Reserved2[2]; ULONG_PTR UniqueProcessId; PVOID Reserved3; };
+
+    HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    auto nt_qip = ntdll ? reinterpret_cast<NtQueryInformationProcessFn>(GetProcAddress(ntdll, "NtQueryInformationProcess")) : nullptr;
+    if (nt_qip == nullptr) return env_list;
+
+    HANDLE proc = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, FALSE, pid);
+    if (proc == nullptr) return env_list;
+
+    NtPbi pbi{};
+    ULONG ret_len = 0;
+    if (nt_qip(proc, 0, &pbi, sizeof(pbi), &ret_len) == 0 && pbi.PebBaseAddress != nullptr) {
+        uintptr_t proc_params = 0;
+        SIZE_T bytes_read = 0;
+        if (ReadProcessMemory(proc, reinterpret_cast<LPCVOID>(reinterpret_cast<uintptr_t>(pbi.PebBaseAddress) + 0x20),
+                              &proc_params, sizeof(proc_params), &bytes_read) &&
+            bytes_read == sizeof(proc_params) && proc_params >= 0x10000) {
+            uintptr_t env_ptr = 0;
+            if (ReadProcessMemory(proc, reinterpret_cast<LPCVOID>(proc_params + 0x80),
+                                  &env_ptr, sizeof(env_ptr), &bytes_read) &&
+                bytes_read == sizeof(env_ptr) && env_ptr >= 0x10000) {
+                std::wstring raw_env;
+                raw_env.reserve(4096);
+                constexpr size_t kChunkWchars = 2048;
+                constexpr size_t kMaxWchars = 32768;
+                std::vector<wchar_t> chunk(kChunkWchars);
+                bool found_end = false;
+                for (size_t off = 0; off < kMaxWchars && !found_end; off += kChunkWchars) {
+                    SIZE_T got = 0;
+                    if (!ReadProcessMemory(proc, reinterpret_cast<LPCVOID>(env_ptr + off * sizeof(wchar_t)),
+                                           chunk.data(), kChunkWchars * sizeof(wchar_t), &got) || got < sizeof(wchar_t)) {
+                        break;
+                    }
+                    const size_t wgot = got / sizeof(wchar_t);
+                    for (size_t i = 0; i < wgot; ++i) {
+                        raw_env.push_back(chunk[i]);
+                        if (raw_env.size() >= 2 && raw_env[raw_env.size() - 1] == L'\0' && raw_env[raw_env.size() - 2] == L'\0') {
+                            found_end = true;
+                            break;
+                        }
+                    }
+                }
+
+                size_t pos = 0;
+                while (pos < raw_env.size() && env_list.size() < 256) {
+                    const size_t nul = raw_env.find(L'\0', pos);
+                    if (nul == std::wstring::npos || nul == pos) break;
+                    const std::wstring_view entry(raw_env.data() + pos, nul - pos);
+                    if (!entry.empty() && entry[0] != L'=') {
+                        env_list.push_back(WideToUtf8(entry));
+                    }
+                    pos = nul + 1;
+                }
+            }
+        }
+    }
+    CloseHandle(proc);
+    std::sort(env_list.begin(), env_list.end(), [](const std::string& a, const std::string& b) {
+        return _stricmp(a.c_str(), b.c_str()) < 0;
+    });
+    return env_list;
+}
+
 }  // namespace
 
 ProcessInspection InspectProcessDetails(uint32_t pid) {
@@ -292,6 +359,12 @@ ProcessInspection InspectProcessDetails(uint32_t pid) {
     QueryTargetImagePath(pid, out.image_path);
     QueryTargetCommandLine(pid, out.command_line);
     out.loaded_modules = EnumerateLoadedModules(pid);
+    out.env_vars = ReadProcessEnvironmentVars(pid);
+
+    auto all_conns = EnumerateNetworkConnections();
+    for (auto& c : all_conns) {
+        if (c.pid == pid) out.active_sockets.push_back(std::move(c));
+    }
 
     if (!out.image_path.empty()) {
         const std::wstring wpath = Utf8ToWide(out.image_path);

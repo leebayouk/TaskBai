@@ -108,7 +108,20 @@ std::string QueryExeFileDescription(const std::wstring& exe_path) {
     return utf8;
 }
 
-bool SampleNetworkTotals(uint64_t& out_in_bytes, uint64_t& out_out_bytes, uint32_t& out_active_count) {
+struct RawAdapterSample {
+    uint64_t luid = 0;
+    std::string name;
+    uint64_t in_octets = 0;
+    uint64_t out_octets = 0;
+    uint64_t link_speed = 0;
+};
+
+bool SampleNetworkTotals(
+    uint64_t& out_in_bytes,
+    uint64_t& out_out_bytes,
+    uint32_t& out_active_count,
+    std::vector<RawAdapterSample>& out_adapters
+) {
     PMIB_IF_TABLE2 table = nullptr;
     if (GetIfTable2(&table) != NO_ERROR || table == nullptr) {
         return false;
@@ -117,6 +130,7 @@ bool SampleNetworkTotals(uint64_t& out_in_bytes, uint64_t& out_out_bytes, uint32
     uint64_t total_in = 0;
     uint64_t total_out = 0;
     uint32_t active = 0;
+    out_adapters.clear();
 
     for (ULONG i = 0; i < table->NumEntries; ++i) {
         const MIB_IF_ROW2& row = table->Table[i];
@@ -126,6 +140,16 @@ bool SampleNetworkTotals(uint64_t& out_in_bytes, uint64_t& out_out_bytes, uint32
         total_in += row.InOctets;
         total_out += row.OutOctets;
         ++active;
+
+        RawAdapterSample a{};
+        a.luid = row.InterfaceLuid.Value;
+        const wchar_t* label = row.Alias[0] != L'\0' ? row.Alias : row.Description;
+        a.name = WideToUtf8(label, std::wcslen(label));
+        if (a.name.empty()) a.name = "Adapter " + std::to_string(active);
+        a.in_octets = row.InOctets;
+        a.out_octets = row.OutOctets;
+        a.link_speed = row.ReceiveLinkSpeed;
+        out_adapters.push_back(std::move(a));
     }
 
     FreeMibTable(table);
@@ -309,10 +333,11 @@ void SnapshotEngine::CollectOnce(bool tray_only) {
         return;
     }
 
-    // 3. Network throughput via GetIfTable2
+    // 3. Network throughput (total + per-adapter) via GetIfTable2
     uint64_t net_in = 0, net_out = 0;
     uint32_t net_adapters = 0;
-    if (SampleNetworkTotals(net_in, net_out, net_adapters)) {
+    std::vector<RawAdapterSample> raw_adapters;
+    if (SampleNetworkTotals(net_in, net_out, net_adapters, raw_adapters)) {
         snap->network.active_adapters = net_adapters;
         if (has_prev_net_ && elapsed_sec > 0.0) {
             const uint64_t in_d = net_in >= prev_net_in_ ? (net_in - prev_net_in_) : 0;
@@ -323,6 +348,23 @@ void SnapshotEngine::CollectOnce(bool tray_only) {
         prev_net_in_ = net_in;
         prev_net_out_ = net_out;
         has_prev_net_ = true;
+
+        std::unordered_map<uint64_t, PrevAdapterCounters> next_adapters;
+        snap->network_adapters.reserve(raw_adapters.size());
+        for (const auto& a : raw_adapters) {
+            NetworkAdapterSample ns{};
+            ns.name = a.name;
+            ns.link_speed_bps = a.link_speed;
+            if (auto it = prev_adapters_.find(a.luid); it != prev_adapters_.end() && elapsed_sec > 0.0) {
+                const uint64_t din = a.in_octets >= it->second.in_octets ? (a.in_octets - it->second.in_octets) : 0;
+                const uint64_t dout = a.out_octets >= it->second.out_octets ? (a.out_octets - it->second.out_octets) : 0;
+                ns.recv_bps = ComputeBytesPerSec(din, elapsed_sec);
+                ns.sent_bps = ComputeBytesPerSec(dout, elapsed_sec);
+            }
+            next_adapters.emplace(a.luid, PrevAdapterCounters{a.in_octets, a.out_octets});
+            snap->network_adapters.push_back(std::move(ns));
+        }
+        prev_adapters_ = std::move(next_adapters);
     }
 
 
@@ -339,6 +381,7 @@ void SnapshotEngine::CollectOnce(bool tray_only) {
         }
     }
     snap->gpu = last_gpu_;
+    snap->disks = last_gpu_.per_disk;
     snap->cpu_temp_c = last_cpu_temp_.temp_c;
     snap->cpu_tjmax_c = last_cpu_temp_.tjmax_c;
     snap->cpu_core_temps_c = last_cpu_temp_.core_temps_c;
