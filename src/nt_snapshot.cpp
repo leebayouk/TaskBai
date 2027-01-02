@@ -75,13 +75,13 @@ BOOL CALLBACK EnumAppWindowsProc(HWND hwnd, LPARAM lparam) {
     return TRUE;
 }
 
-std::string QueryExeFileDescription(const std::wstring& exe_path) {
+std::string QueryExeFileDescription(const wchar_t* exe_path, std::vector<uint8_t>& buf) {
     DWORD handle = 0;
-    const DWORD size = GetFileVersionInfoSizeW(exe_path.c_str(), &handle);
+    const DWORD size = GetFileVersionInfoSizeW(exe_path, &handle);
     if (size == 0 || size > 2 * 1024 * 1024) return {};
 
-    std::vector<uint8_t> buf(size);
-    if (!GetFileVersionInfoW(exe_path.c_str(), 0, size, buf.data())) return {};
+    if (buf.size() < size) buf.resize(size);
+    if (!GetFileVersionInfoW(exe_path, 0, size, buf.data())) return {};
 
     struct LangCodePage { WORD lang; WORD code_page; };
     LangCodePage* trans = nullptr;
@@ -187,7 +187,6 @@ bool SnapshotEngine::Start(uint32_t interval_ms, void* notify_event_handle) {
     if (running_.exchange(true)) return true;
     notify_event_ = notify_event_handle;
     interval_ms_.store(std::clamp(interval_ms, 250u, 10000u));
-    net_etw_.Start();
     worker_ = std::thread(&SnapshotEngine::WorkerLoop, this);
     return true;
 }
@@ -204,7 +203,11 @@ void SnapshotEngine::SetIntervalMs(uint32_t interval_ms) { interval_ms_.store(st
 void SnapshotEngine::SetPaused(bool paused) { paused_.store(paused); if (!paused) RequestImmediateRefresh(); }
 void SnapshotEngine::SetWindowMinimized(bool minimized) { const bool prev = minimized_.exchange(minimized); if (prev && !minimized) RequestImmediateRefresh(); }
 void SnapshotEngine::SetTrayOnlyMode(bool tray_only) { const bool prev = tray_only_.exchange(tray_only); if (prev && !tray_only) RequestImmediateRefresh(); }
-void SnapshotEngine::SetNetEtwCaptureEnabled(bool enabled) { net_etw_.SetCaptureEnabled(enabled); }
+void SnapshotEngine::SetNetEtwCaptureEnabled(bool enabled) {
+    net_etw_.SetCaptureEnabled(enabled);
+    const bool prev = want_etw_.exchange(enabled);
+    if (prev != enabled) RequestImmediateRefresh();
+}
 void SnapshotEngine::SetGpuPollingScope(bool poll_gpu, bool poll_sensors) {
     const bool wg = poll_gpu_.exchange(poll_gpu), ws = poll_sensors_.exchange(poll_sensors);
     if ((!wg && poll_gpu) || (!ws && poll_sensors)) RequestImmediateRefresh();
@@ -226,11 +229,20 @@ std::string SnapshotEngine::ResolveFileDescription(uint32_t pid, int64_t create_
     std::string desc;
     HANDLE proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
     if (proc != nullptr) {
-        std::wstring path_buf(1024, L'\0');
-        DWORD len = static_cast<DWORD>(path_buf.size());
-        if (QueryFullProcessImageNameW(proc, 0, path_buf.data(), &len) && len > 0) {
-            path_buf.resize(len);
-            desc = QueryExeFileDescription(path_buf);
+        wchar_t path_buf[1024]{};
+        DWORD len = static_cast<DWORD>(std::size(path_buf));
+        if (QueryFullProcessImageNameW(proc, 0, path_buf, &len) && len > 0) {
+            std::wstring key(path_buf, len);
+            for (wchar_t& ch : key) {
+                if (ch >= L'A' && ch <= L'Z') ch = static_cast<wchar_t>(ch - L'A' + L'a');
+            }
+            if (auto pit = path_desc_cache_.find(key); pit != path_desc_cache_.end()) {
+                desc = pit->second;
+            } else {
+                desc = QueryExeFileDescription(path_buf, ver_info_buf_);
+                if (path_desc_cache_.size() > 384u) path_desc_cache_.clear();
+                path_desc_cache_.emplace(std::move(key), desc);
+            }
         }
         CloseHandle(proc);
     }
@@ -250,6 +262,13 @@ void SnapshotEngine::WorkerLoop() {
         refresh_requested_ = false;
         lock.unlock();
         if (!running_.load()) break;
+        const bool should_etw = want_etw_.load() && !minimized_.load() && !tray_only_.load() && !paused_.load();
+        if (should_etw && !net_etw_.IsActive()) {
+            net_etw_.Start();
+            net_etw_.SetCaptureEnabled(true);
+        } else if (!should_etw && net_etw_.IsActive()) {
+            net_etw_.Stop();
+        }
         if (!paused_.load() && !minimized_.load()) {
             CollectOnce(tray_only_.load());
         }
@@ -349,7 +368,7 @@ void SnapshotEngine::CollectOnce(bool tray_only) {
         prev_net_out_ = net_out;
         has_prev_net_ = true;
 
-        std::unordered_map<uint64_t, PrevAdapterCounters> next_adapters;
+        next_adapters_.clear();
         snap->network_adapters.reserve(raw_adapters.size());
         for (const auto& a : raw_adapters) {
             NetworkAdapterSample ns{};
@@ -361,15 +380,16 @@ void SnapshotEngine::CollectOnce(bool tray_only) {
                 ns.recv_bps = ComputeBytesPerSec(din, elapsed_sec);
                 ns.sent_bps = ComputeBytesPerSec(dout, elapsed_sec);
             }
-            next_adapters.emplace(a.luid, PrevAdapterCounters{a.in_octets, a.out_octets});
+            next_adapters_.emplace(a.luid, PrevAdapterCounters{a.in_octets, a.out_octets});
             snap->network_adapters.push_back(std::move(ns));
         }
-        prev_adapters_ = std::move(next_adapters);
+        prev_adapters_.swap(next_adapters_);
     }
 
 
 
-    // 4. Tab-scoped GPU + Thermal Zone + CPU clock
+    // 4. Tab-scoped GPU + Sensors + lightweight CPU clock (stack-buffered, ~0.01ms)
+    snap->cpu_current_mhz = QueryCurrentCpuClockMhz();
     const bool want_gpu = poll_gpu_.load(), want_sensors = poll_sensors_.load();
     if (want_gpu || want_sensors) {
         if (!gpu_monitor_) gpu_monitor_ = std::make_unique<GpuMonitor>();
@@ -377,10 +397,23 @@ void SnapshotEngine::CollectOnce(bool tray_only) {
         if (want_sensors) {
             if (!cpu_temp_monitor_) cpu_temp_monitor_ = std::make_unique<CpuTempMonitor>();
             last_cpu_temp_ = cpu_temp_monitor_->Sample(last_gpu_.cpu_temp_c);
-            snap->cpu_current_mhz = QueryCurrentCpuClockMhz();
         }
     }
-    snap->gpu = last_gpu_;
+    snap->gpu.available = last_gpu_.available;
+    snap->gpu.adapter_name = last_gpu_.adapter_name;
+    snap->gpu.utilization_percent = last_gpu_.utilization_percent;
+    snap->gpu.vram_used_bytes = last_gpu_.vram_used_bytes;
+    snap->gpu.vram_budget_bytes = last_gpu_.vram_budget_bytes;
+    snap->gpu.vram_dedicated_bytes = last_gpu_.vram_dedicated_bytes;
+    snap->gpu.shared_used_bytes = last_gpu_.shared_used_bytes;
+    snap->gpu.shared_total_bytes = last_gpu_.shared_total_bytes;
+    snap->gpu.has_sensors = last_gpu_.has_sensors;
+    snap->gpu.temperature_c = last_gpu_.temperature_c;
+    snap->gpu.core_clock_mhz = last_gpu_.core_clock_mhz;
+    snap->gpu.mem_clock_mhz = last_gpu_.mem_clock_mhz;
+    snap->gpu.fan_rpm = last_gpu_.fan_rpm;
+    snap->gpu.fan_percent = last_gpu_.fan_percent;
+    snap->gpu.sensor_source = last_gpu_.sensor_source;
     snap->disks = last_gpu_.per_disk;
     snap->cpu_temp_c = last_cpu_temp_.temp_c;
     snap->cpu_tjmax_c = last_cpu_temp_.tjmax_c;
@@ -403,7 +436,7 @@ void SnapshotEngine::CollectOnce(bool tray_only) {
 
     const auto pid_net_bytes = net_etw_.DrainBytes();
     snap->etw_net_active = net_etw_.IsActive();
-    std::unordered_map<uint32_t, PrevProcSample> next_prev_procs;
+    next_prev_procs_.clear();
     int desc_budget = 16;  // Resolve up to 16 new FileDescriptions per snapshot so startup stays instant
 
     snap->processes.reserve(prev_procs_.size() + 16u);
@@ -436,10 +469,10 @@ void SnapshotEngine::CollectOnce(bool tray_only) {
             }
 
             entry.working_set_bytes = static_cast<uint64_t>(spi->WorkingSetSize);
-            if (auto git = snap->gpu.per_pid_gpu_percent.find(entry.pid); git != snap->gpu.per_pid_gpu_percent.end()) {
+            if (auto git = last_gpu_.per_pid_gpu_percent.find(entry.pid); git != last_gpu_.per_pid_gpu_percent.end()) {
                 entry.gpu_percent = git->second;
             }
-            if (auto vit = snap->gpu.per_pid_vram_bytes.find(entry.pid); vit != snap->gpu.per_pid_vram_bytes.end()) {
+            if (auto vit = last_gpu_.per_pid_vram_bytes.find(entry.pid); vit != last_gpu_.per_pid_vram_bytes.end()) {
                 entry.gpu_vram_bytes = vit->second;
             }
             if (auto nit = pid_net_bytes.find(entry.pid); nit != pid_net_bytes.end()) {
@@ -463,7 +496,7 @@ void SnapshotEngine::CollectOnce(bool tray_only) {
                 snap->total_disk_write_bps += entry.io_write_bps;
             }
 
-            next_prev_procs.emplace(entry.pid, PrevProcSample{entry.create_time, proc_cpu, rb, wb});
+            next_prev_procs_.emplace(entry.pid, PrevProcSample{entry.create_time, proc_cpu, rb, wb});
             snap->total_threads += entry.thread_count;
             snap->total_handles += entry.handle_count;
             snap->processes.push_back(std::move(entry));
@@ -473,7 +506,7 @@ void SnapshotEngine::CollectOnce(bool tray_only) {
         }
     }
 
-    prev_procs_ = std::move(next_prev_procs);
+    prev_procs_.swap(next_prev_procs_);
     if ((sequence_ % 30u == 0u) && desc_cache_.size() > 128u) {
         for (auto it = desc_cache_.begin(); it != desc_cache_.end();) {
             auto pit = prev_procs_.find(it->first);

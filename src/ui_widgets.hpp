@@ -1,6 +1,7 @@
 #pragma once
 
 #include "gpu_monitor.hpp"
+#include "icon_cache.hpp"
 #include "nt_snapshot.hpp"
 #include "process_utils.hpp"
 #include "theme.hpp"
@@ -55,6 +56,7 @@ struct LoadedFonts {
 };
 
 ImTextureID ToImGuiTex(ID3D11ShaderResourceView* srv);
+void DrawIconRef(const IconRef& icon, float size_px);
 ImVec4 AccentImVec4(ThemeMode mode);
 void RightAlignedText(const char* text);
 void DrawStatusPill(const char* text, const ImVec4& bg_col, const ImVec4& text_col);

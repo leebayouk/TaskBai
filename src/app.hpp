@@ -170,6 +170,8 @@ private:
     void DrawSettingsTab();
     void DrawAffinityModal();
     void DrawRunTaskModal();
+    void StartLockQueryAsync(std::string path_utf8);
+    void PollCompletedLockQuery();
     void OpenProcessInspector(uint32_t pid, const std::string& display_name, const std::string& image_name);
     void PollCompletedInspection();
     void DrawProcessInspectorModal();
@@ -234,6 +236,11 @@ private:
     char lock_path_buf_[512]{};
     LockQueryResult lock_result_{};
     bool lock_has_queried_ = false;
+    std::atomic<bool> lock_busy_{false};
+    std::mutex lock_mutex_;
+    bool lock_ready_ = false;
+    LockQueryResult lock_pending_{};
+    std::thread lock_worker_;
 
     // Tools: Process Watchdog Rules
     std::string rules_path_;
@@ -258,6 +265,8 @@ private:
     std::string inspector_image_name_;
     char inspector_mod_filter_[96]{};
     char inspector_env_filter_[96]{};
+    std::vector<size_t> inspector_mod_indices_;
+    std::vector<size_t> inspector_env_indices_;
     std::atomic<bool> inspector_loading_{false};
     std::mutex inspector_mutex_;
     bool inspector_ready_ = false;

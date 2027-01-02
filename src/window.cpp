@@ -264,11 +264,19 @@ void AppWindow::CaptureGeometry(UserPrefs& out_prefs) const {
     WINDOWPLACEMENT wp{};
     wp.length = sizeof(wp);
     bool valid = false;
-    if (hwnd_ != nullptr && IsWindow(hwnd_) && GetWindowPlacement(hwnd_, &wp)) {
+    if (!mini_mode_ && hwnd_ != nullptr && IsWindow(hwnd_) && GetWindowPlacement(hwnd_, &wp)) {
         valid = true;
     } else if (has_last_placement_) {
         wp = last_placement_;
         valid = true;
+    } else if (mini_mode_ && (mini_restore_rect_.right - mini_restore_rect_.left) >= kMinWidth) {
+        out_prefs.has_window_rect = true;
+        out_prefs.win_x = mini_restore_rect_.left;
+        out_prefs.win_y = mini_restore_rect_.top;
+        out_prefs.win_w = mini_restore_rect_.right - mini_restore_rect_.left;
+        out_prefs.win_h = mini_restore_rect_.bottom - mini_restore_rect_.top;
+        out_prefs.win_maximized = mini_restore_maximized_;
+        return;
     }
     if (valid) {
         out_prefs.has_window_rect = true;

@@ -13,6 +13,11 @@ ImTextureID ToImGuiTex(ID3D11ShaderResourceView* srv) {
     return static_cast<ImTextureID>(reinterpret_cast<uintptr_t>(srv));
 }
 
+void DrawIconRef(const IconRef& icon, float size_px) {
+    if (icon.srv == nullptr) return;
+    ImGui::Image(ToImGuiTex(icon.srv), ImVec2(size_px, size_px), ImVec2(icon.u0, icon.v0), ImVec2(icon.u1, icon.v1));
+}
+
 ImVec4 AccentImVec4(ThemeMode mode) {
     float rgba[4]{};
     GetAccentRgba(mode, rgba);

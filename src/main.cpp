@@ -49,7 +49,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR cmd_line, int) {
     }
 
     taskbai::SnapshotEngine snapshot_engine;
-    snapshot_engine.Start(1000, wake_event);
+    snapshot_engine.Start(prefs.refresh_interval_ms, wake_event);
 
     taskbai::AutoUpdater updater(wake_event);
 

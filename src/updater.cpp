@@ -55,7 +55,7 @@ bool HttpGetToBuffer(
         return false;
     }
 
-    ScopedWinHttp session{WinHttpOpen(L"TaskBai-Updater/1.3", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0)};
+    ScopedWinHttp session{WinHttpOpen(L"TaskBai-Updater/2.1", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0)};
     if (!session) {
         out_error = "Failed to initialize WinHTTP session.";
         return false;

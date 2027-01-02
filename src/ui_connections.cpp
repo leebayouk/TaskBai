@@ -193,8 +193,8 @@ void Application::DrawConnectionsTab(const SystemSnapshot* snap) {
 
                 ImGui::SetCursorPos(ImVec2(cs.x + 2.0f, cs.y + (kSelH - 16.0f) * 0.5f));
                 if (pe != nullptr) {
-                    if (ID3D11ShaderResourceView* srv = icon_cache_.GetProcessIcon(pe->pid, pe->create_time); srv != nullptr) {
-                        ImGui::Image(ToImGuiTex(srv), ImVec2(16.0f, 16.0f));
+                    if (const IconRef ic = icon_cache_.GetProcessIcon(pe->pid, pe->create_time); ic.srv != nullptr) {
+                        DrawIconRef(ic, 16.0f);
                         ImGui::SameLine(0.0f, 7.0f);
                     }
                 }

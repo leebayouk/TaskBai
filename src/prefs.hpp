@@ -16,6 +16,7 @@ struct UserPrefs {
     bool detailed_process_columns = false;
     bool show_heat_tint = true;
     bool reset_to_dashboard_on_tray_restore = true;
+    uint32_t refresh_interval_ms = 1000;
 };
 
 UserPrefs LoadUserPrefs();

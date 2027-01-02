@@ -250,8 +250,8 @@ void Application::DrawDashboardTab(const SystemSnapshot* snap) {
                 }
 
                 ImGui::SetCursorPos(ImVec2(cs.x + 2.0f, cs.y + (kSelH - 16.0f) * 0.5f));
-                if (ID3D11ShaderResourceView* srv = icon_cache_.GetProcessIcon(p.pid, p.create_time); srv != nullptr) {
-                    ImGui::Image(ToImGuiTex(srv), ImVec2(16.0f, 16.0f));
+                if (const IconRef ic = icon_cache_.GetProcessIcon(p.pid, p.create_time); ic.srv != nullptr) {
+                    DrawIconRef(ic, 16.0f);
                     ImGui::SameLine(0.0f, 7.0f);
                 }
                 ImGui::SetCursorPosY(cs.y + text_off_y);
@@ -275,11 +275,11 @@ void Application::DrawDashboardTab(const SystemSnapshot* snap) {
 
                 ImGui::TableNextColumn();
                 ImGui::SetCursorPosY(ImGui::GetCursorPosY() + text_off_y);
-                RightAlignedText(FormatBytes(p.working_set_bytes).c_str());
+                RightAlignedText(FormatBytesBuf(p.working_set_bytes, buf, sizeof(buf)));
 
                 ImGui::TableNextColumn();
                 ImGui::SetCursorPosY(ImGui::GetCursorPosY() + text_off_y);
-                RightAlignedText(FormatDiskMbPerSec(p.io_read_bps + p.io_write_bps).c_str());
+                RightAlignedText(FormatDiskMbPerSecBuf(p.io_read_bps + p.io_write_bps, buf, sizeof(buf)));
 
                 ImGui::TableNextColumn();
                 ImGui::SetCursorPosY(ImGui::GetCursorPosY() + text_off_y);

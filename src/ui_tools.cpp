@@ -12,6 +12,7 @@ namespace taskbai {
 
 void Application::DrawToolsTab(const SystemSnapshot* snap) {
     (void)snap;
+    PollCompletedLockQuery();
     const bool light = (theme_mode_ == ThemeMode::Light);
     const ImVec4 accent = AccentImVec4(theme_mode_);
     const ImVec4 pill_bg(accent.x, accent.y, accent.z, light ? 0.13f : 0.20f);
@@ -59,17 +60,17 @@ void Application::DrawToolsTab(const SystemSnapshot* snap) {
             const std::string picked = BrowseForLockedFileUtf8(window_.Handle());
             if (!picked.empty()) {
                 std::snprintf(lock_path_buf_, sizeof(lock_path_buf_), "%s", picked.c_str());
-                lock_result_ = FindLockingProcessesUtf8(lock_path_buf_);
-                lock_has_queried_ = true;
+                StartLockQueryAsync(lock_path_buf_);
             }
         }
         ImGui::SameLine(0.0f, 6.0f);
+        ImGui::BeginDisabled(lock_busy_.load());
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(accent.x, accent.y, accent.z, light ? 0.18f : 0.28f));
-        if (ImGui::Button("Check Locks", ImVec2(110.0f, 26.0f)) || enter_scan) {
-            lock_result_ = FindLockingProcessesUtf8(lock_path_buf_);
-            lock_has_queried_ = true;
+        if (ImGui::Button(lock_busy_.load() ? "Scanning..." : "Check Locks", ImVec2(110.0f, 26.0f)) || (enter_scan && !lock_busy_.load())) {
+            StartLockQueryAsync(lock_path_buf_);
         }
         ImGui::PopStyleColor();
+        ImGui::EndDisabled();
 
         if (lock_has_queried_) {
             ImGui::Spacing();
@@ -124,7 +125,7 @@ void Application::DrawToolsTab(const SystemSnapshot* snap) {
                             const ActionResult res = TerminateTargetProcess(lp.pid);
                             SetStatusBanner(res);
                             snapshot_engine_.RequestImmediateRefresh();
-                            lock_result_ = FindLockingProcessesUtf8(lock_path_buf_);
+                            StartLockQueryAsync(lock_path_buf_);
                         }
                         ImGui::PopStyleColor(2);
                         ImGui::PopID();
@@ -235,11 +236,11 @@ void Application::DrawToolsTab(const SystemSnapshot* snap) {
         if (watchdog_rules_.empty()) {
             ImGui::TextDisabled("No watchdog rules saved yet. Add one above or right-click any process -> Create Watchdog Rule.");
         } else if (ImGui::BeginTable("##RulesTable", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersOuter | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingStretchProp)) {
-            ImGui::TableSetupColumn("Executable", ImGuiTableColumnFlags_WidthFixed, 210.0f);
+            ImGui::TableSetupColumn("Executable", ImGuiTableColumnFlags_WidthFixed, 200.0f);
             ImGui::TableSetupColumn("Status", ImGuiTableColumnFlags_WidthFixed, 84.0f);
             ImGui::TableSetupColumn("Actions", ImGuiTableColumnFlags_WidthStretch);
-            ImGui::TableSetupColumn("Toggle", ImGuiTableColumnFlags_WidthFixed, 80.0f);
-            ImGui::TableSetupColumn("Delete", ImGuiTableColumnFlags_WidthFixed, 76.0f);
+            ImGui::TableSetupColumn("Controls", ImGuiTableColumnFlags_WidthFixed, 136.0f);
+            ImGui::TableSetupColumn("Delete", ImGuiTableColumnFlags_WidthFixed, 74.0f);
             ImGui::TableHeadersRow();
 
             int delete_idx = -1;
@@ -274,11 +275,26 @@ void Application::DrawToolsTab(const SystemSnapshot* snap) {
 
                 ImGui::TableNextColumn();
                 ImGui::PushID(static_cast<int>(i));
-                if (ImGui::Button(r.enabled ? "Pause" : "Enable", ImVec2(66.0f, 22.0f))) {
+                if (ImGui::Button(r.enabled ? "Pause" : "Enable", ImVec2(60.0f, 22.0f))) {
                     r.enabled = !r.enabled;
                     SaveWatchdogRulesToDisk();
                     watchdog_applied_pids_.clear();
                     last_watchdog_seq_ = 0;
+                }
+                ImGui::SameLine(0.0f, 4.0f);
+                if (ImGui::Button("Edit", ImVec2(54.0f, 22.0f))) {
+                    std::snprintf(rule_exe_buf_, sizeof(rule_exe_buf_), "%s", r.exe_name.c_str());
+                    rule_set_pri_ = r.set_priority;
+                    rule_pri_idx_ = 2;
+                    for (int pi = 0; pi < 6; ++pi) {
+                        if (kPriorityOptions[pi].value == r.priority_class) { rule_pri_idx_ = pi; break; }
+                    }
+                    rule_set_eco_ = r.set_eco_qos;
+                    rule_eco_enable_ = r.eco_qos_enable;
+                    rule_set_aff_ = r.set_affinity;
+                    rule_aff_mask_ = r.affinity_mask;
+                    tools_ok_ = true;
+                    tools_message_ = "Loaded " + r.exe_name + " into editor above.";
                 }
                 ImGui::TableNextColumn();
                 if (ImGui::Button("Remove", ImVec2(64.0f, 22.0f))) {

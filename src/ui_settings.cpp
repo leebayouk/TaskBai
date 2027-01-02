@@ -100,7 +100,7 @@ void Application::DrawSettingsTab() {
     // 2. Layout & Behavior Card
     ImGui::BeginChild("##SetBehavior", ImVec2(0.0f, 0.0f), card_flags);
     {
-        draw_section_hdr("Layout & Behavior", "v2.0");
+        draw_section_hdr("Layout & Behavior", "v2.1");
         ImGui::Spacing();
 
         if (ImGui::Checkbox("Reset to Dashboard when restoring from system tray", &prefs_.reset_to_dashboard_on_tray_restore)) {
@@ -117,6 +117,26 @@ void Application::DrawSettingsTab() {
             SyncPollingScope();
         }
         ImGui::PopStyleColor();
+
+        ImGui::SameLine(0.0f, 16.0f);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextDisabled("Default Refresh:");
+        ImGui::SameLine(0.0f, 6.0f);
+        const std::pair<const char*, uint32_t> rates[] = {{"0.5s", 500u}, {"1s", 1000u}, {"2s", 2000u}};
+        for (size_t ri = 0; ri < 3; ++ri) {
+            const auto [lbl, ms] = rates[ri];
+            const bool active = (prefs_.refresh_interval_ms == ms);
+            if (active) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(accent.x, accent.y, accent.z, light ? 0.22f : 0.36f));
+            char rid[32]{};
+            std::snprintf(rid, sizeof(rid), "%s##SetRate", lbl);
+            if (ImGui::Button(rid, ImVec2(44.0f, 28.0f))) {
+                prefs_.refresh_interval_ms = ms;
+                snapshot_engine_.SetIntervalMs(ms);
+                SaveUserPrefs(prefs_);
+            }
+            if (active) ImGui::PopStyleColor();
+            if (ri < 2) ImGui::SameLine(0.0f, 4.0f);
+        }
     }
     ImGui::EndChild();
 

@@ -154,6 +154,7 @@ private:
     std::atomic<bool> tray_only_{false};
     std::atomic<bool> poll_gpu_{false};
     std::atomic<bool> poll_sensors_{false};
+    std::atomic<bool> want_etw_{false};
     std::atomic<uint32_t> interval_ms_{1000};
     bool refresh_requested_ = false;
 
@@ -166,7 +167,10 @@ private:
 
     std::vector<uint8_t> proc_buffer_;
     std::unordered_map<uint32_t, PrevProcSample> prev_procs_;
+    std::unordered_map<uint32_t, PrevProcSample> next_prev_procs_;
     std::unordered_map<uint32_t, CachedDesc> desc_cache_;
+    std::unordered_map<std::wstring, std::string> path_desc_cache_;
+    std::vector<uint8_t> ver_info_buf_;
     std::unordered_map<uint32_t, std::string> app_windows_;
     std::vector<PrevCoreSample> prev_cores_;
     uint64_t prev_net_in_ = 0;
@@ -174,6 +178,7 @@ private:
     bool has_prev_net_ = false;
     struct PrevAdapterCounters { uint64_t in_octets = 0; uint64_t out_octets = 0; };
     std::unordered_map<uint64_t, PrevAdapterCounters> prev_adapters_;
+    std::unordered_map<uint64_t, PrevAdapterCounters> next_adapters_;
     uint64_t prev_qpc_ = 0;
     uint64_t qpc_freq_ = 1;
     uint64_t sequence_ = 0;

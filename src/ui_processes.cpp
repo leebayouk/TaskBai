@@ -323,8 +323,8 @@ void Application::DrawProcessesTab(const SystemSnapshot* snap) {
                     DrawChevronIcon(ImVec2(cell_scr.x + 6.0f, cell_scr.y + kSelH * 0.5f), expanded, ImGui::GetColorU32(ImGuiCol_TextDisabled));
                     ImGui::SetCursorPos(ImVec2(cell_start.x + 16.0f, cell_start.y + (kSelH - 16.0f) * 0.5f));
                     const ProcessEntry& rep = snap->processes[dr.proc_index];
-                    if (ID3D11ShaderResourceView* icon_srv = icon_cache_.GetProcessIcon(rep.pid, rep.create_time); icon_srv != nullptr) {
-                        ImGui::Image(ToImGuiTex(icon_srv), ImVec2(16.0f, 16.0f));
+                    if (const IconRef ic = icon_cache_.GetProcessIcon(rep.pid, rep.create_time); ic.srv != nullptr) {
+                        DrawIconRef(ic, 16.0f);
                         ImGui::SameLine(0.0f, 8.0f);
                     }
                     ImGui::SetCursorPosY(cell_start.y + (kSelH - line_h_proc) * 0.5f);
@@ -339,15 +339,15 @@ void Application::DrawProcessesTab(const SystemSnapshot* snap) {
 
                     ImGui::TableNextColumn();
                     if (prefs_.show_heat_tint) ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, Win10MetricCellBg(theme_mode_, (static_cast<double>(dr.sum_mem) / total_phys) * 5.0, false));
-                    RightAlignedText(FormatBytes(dr.sum_mem).c_str());
+                    RightAlignedText(FormatBytesBuf(dr.sum_mem, num, sizeof(num)));
 
                     ImGui::TableNextColumn();
                     if (prefs_.show_heat_tint) ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, Win10MetricCellBg(theme_mode_, dr.sum_disk_bps / (15.0 * 1024.0 * 1024.0), false));
-                    RightAlignedText(FormatDiskMbPerSec(dr.sum_disk_bps).c_str());
+                    RightAlignedText(FormatDiskMbPerSecBuf(dr.sum_disk_bps, num, sizeof(num)));
 
                     ImGui::TableNextColumn();
                     if (prefs_.show_heat_tint) ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, Win10MetricCellBg(theme_mode_, dr.sum_net_bps / (2.0 * 1024.0 * 1024.0), false));
-                    RightAlignedText(FormatNetworkMbps(dr.sum_net_bps).c_str());
+                    RightAlignedText(FormatNetworkMbpsBuf(dr.sum_net_bps, num, sizeof(num)));
 
                     ImGui::TableNextColumn();
                     if (prefs_.show_heat_tint) ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, Win10MetricCellBg(theme_mode_, dr.sum_gpu / 35.0, false));
@@ -358,8 +358,8 @@ void Application::DrawProcessesTab(const SystemSnapshot* snap) {
                     RightAlignedText("-");
 
                     if (prefs_.detailed_process_columns) {
-                        ImGui::TableNextColumn(); RightAlignedText(dr.sum_vram > 0 ? FormatBytes(dr.sum_vram).c_str() : "0 B");
-                        ImGui::TableNextColumn(); RightAlignedText(FormatBytes(dr.sum_private).c_str());
+                        ImGui::TableNextColumn(); RightAlignedText(dr.sum_vram > 0 ? FormatBytesBuf(dr.sum_vram, num, sizeof(num)) : "0 B");
+                        ImGui::TableNextColumn(); RightAlignedText(FormatBytesBuf(dr.sum_private, num, sizeof(num)));
                         ImGui::TableNextColumn(); std::snprintf(num, sizeof(num), "%u", dr.sum_threads); RightAlignedText(num);
                         ImGui::TableNextColumn(); std::snprintf(num, sizeof(num), "%u", dr.sum_handles); RightAlignedText(num);
                     }
@@ -425,8 +425,8 @@ void Application::DrawProcessesTab(const SystemSnapshot* snap) {
 
                 const float indent = static_cast<float>(dr.depth) * 14.0f + 10.0f;
                 ImGui::SetCursorPos(ImVec2(cell_start.x + indent, cell_start.y + (kSelH - 16.0f) * 0.5f));
-                if (ID3D11ShaderResourceView* icon_srv = icon_cache_.GetProcessIcon(p.pid, p.create_time); icon_srv != nullptr) {
-                    ImGui::Image(ToImGuiTex(icon_srv), ImVec2(16.0f, 16.0f));
+                if (const IconRef ic = icon_cache_.GetProcessIcon(p.pid, p.create_time); ic.srv != nullptr) {
+                    DrawIconRef(ic, 16.0f);
                     ImGui::SameLine(0.0f, 8.0f);
                 }
                 ImGui::SetCursorPosY(cell_start.y + (kSelH - line_h_proc) * 0.5f);
@@ -441,16 +441,16 @@ void Application::DrawProcessesTab(const SystemSnapshot* snap) {
 
                 ImGui::TableNextColumn();
                 if (prefs_.show_heat_tint) ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, Win10MetricCellBg(theme_mode_, (static_cast<double>(p.working_set_bytes) / total_phys) * 5.0, false));
-                RightAlignedText(FormatBytes(p.working_set_bytes).c_str());
+                RightAlignedText(FormatBytesBuf(p.working_set_bytes, num, sizeof(num)));
 
                 ImGui::TableNextColumn();
                 const double disk_bps = p.io_read_bps + p.io_write_bps;
                 if (prefs_.show_heat_tint) ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, Win10MetricCellBg(theme_mode_, disk_bps / (15.0 * 1024.0 * 1024.0), false));
-                RightAlignedText(FormatDiskMbPerSec(disk_bps).c_str());
+                RightAlignedText(FormatDiskMbPerSecBuf(disk_bps, num, sizeof(num)));
 
                 ImGui::TableNextColumn();
                 if (prefs_.show_heat_tint) ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, Win10MetricCellBg(theme_mode_, p.net_bps / (2.0 * 1024.0 * 1024.0), false));
-                RightAlignedText(FormatNetworkMbps(p.net_bps).c_str());
+                RightAlignedText(FormatNetworkMbpsBuf(p.net_bps, num, sizeof(num)));
 
                 ImGui::TableNextColumn();
                 if (prefs_.show_heat_tint) ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, Win10MetricCellBg(theme_mode_, p.gpu_percent / 35.0, false));
@@ -462,8 +462,8 @@ void Application::DrawProcessesTab(const SystemSnapshot* snap) {
                 RightAlignedText(num);
 
                 if (prefs_.detailed_process_columns) {
-                    ImGui::TableNextColumn(); RightAlignedText(p.gpu_vram_bytes > 0 ? FormatBytes(p.gpu_vram_bytes).c_str() : "0 B");
-                    ImGui::TableNextColumn(); RightAlignedText(FormatBytes(p.private_bytes).c_str());
+                    ImGui::TableNextColumn(); RightAlignedText(p.gpu_vram_bytes > 0 ? FormatBytesBuf(p.gpu_vram_bytes, num, sizeof(num)) : "0 B");
+                    ImGui::TableNextColumn(); RightAlignedText(FormatBytesBuf(p.private_bytes, num, sizeof(num)));
                     ImGui::TableNextColumn(); std::snprintf(num, sizeof(num), "%u", p.thread_count); RightAlignedText(num);
                     ImGui::TableNextColumn(); std::snprintf(num, sizeof(num), "%u", p.handle_count); RightAlignedText(num);
                 }

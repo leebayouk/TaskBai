@@ -28,17 +28,43 @@ double ComputeBytesPerSec(uint64_t bytes_delta, double elapsed_seconds) {
     return (std::isfinite(rate) && rate > 0.0) ? rate : 0.0;
 }
 
-std::string FormatBytes(uint64_t bytes) {
+const char* FormatBytesBuf(uint64_t bytes, char* buf, size_t buf_size) {
+    if (buf == nullptr || buf_size == 0) return "";
     static constexpr const char* kUnits[] = {"B", "KB", "MB", "GB", "TB"};
     double value = static_cast<double>(bytes);
     size_t unit = 0;
     while (value >= 1024.0 && unit < 4) { value /= 1024.0; ++unit; }
+    if (unit == 0) std::snprintf(buf, buf_size, "%llu B", static_cast<unsigned long long>(bytes));
+    else std::snprintf(buf, buf_size, "%.1f %s", value, kUnits[unit]);
+    return buf;
+}
+
+const char* FormatDiskMbPerSecBuf(double bytes_per_sec, char* buf, size_t buf_size) {
+    if (buf == nullptr || buf_size == 0) return "";
+    if (!std::isfinite(bytes_per_sec) || bytes_per_sec < 52428.8) {  // < 0.05 MB/s
+        std::snprintf(buf, buf_size, "0 MB/s");
+        return buf;
+    }
+    const double mbps = bytes_per_sec / (1024.0 * 1024.0);
+    std::snprintf(buf, buf_size, "%.1f MB/s", mbps);
+    return buf;
+}
+
+const char* FormatNetworkMbpsBuf(double bytes_per_sec, char* buf, size_t buf_size) {
+    if (buf == nullptr || buf_size == 0) return "";
+    if (!std::isfinite(bytes_per_sec) || bytes_per_sec < 6250.0) {  // < 0.05 Mbps
+        std::snprintf(buf, buf_size, "0 Mbps");
+        return buf;
+    }
+    const double mbps = (bytes_per_sec * 8.0) / 1000000.0;
+    if (mbps >= 100.0) std::snprintf(buf, buf_size, "%.0f Mbps", mbps);
+    else std::snprintf(buf, buf_size, "%.1f Mbps", mbps);
+    return buf;
+}
+
+std::string FormatBytes(uint64_t bytes) {
     char buf[64]{};
-    if (unit == 0) std::snprintf(buf, sizeof(buf), "%llu B", static_cast<unsigned long long>(bytes));
-    else if (value >= 100.0) std::snprintf(buf, sizeof(buf), "%.1f %s", value, kUnits[unit]);
-    else if (value >= 10.0) std::snprintf(buf, sizeof(buf), "%.1f %s", value, kUnits[unit]);
-    else std::snprintf(buf, sizeof(buf), "%.1f %s", value, kUnits[unit]);
-    return std::string(buf);
+    return std::string(FormatBytesBuf(bytes, buf, sizeof(buf)));
 }
 
 std::string FormatBytesPerSec(double bytes_per_sec) {
@@ -54,24 +80,13 @@ std::string FormatBytesPerSec(double bytes_per_sec) {
 }
 
 std::string FormatDiskMbPerSec(double bytes_per_sec) {
-    if (!std::isfinite(bytes_per_sec) || bytes_per_sec < 52428.8) {  // < 0.05 MB/s
-        return "0 MB/s";
-    }
-    const double mbps = bytes_per_sec / (1024.0 * 1024.0);
     char buf[32]{};
-    std::snprintf(buf, sizeof(buf), "%.1f MB/s", mbps);
-    return std::string(buf);
+    return std::string(FormatDiskMbPerSecBuf(bytes_per_sec, buf, sizeof(buf)));
 }
 
 std::string FormatNetworkMbps(double bytes_per_sec) {
-    if (!std::isfinite(bytes_per_sec) || bytes_per_sec < 6250.0) {  // < 0.05 Mbps
-        return "0 Mbps";
-    }
-    const double mbps = (bytes_per_sec * 8.0) / 1000000.0;
     char buf[32]{};
-    if (mbps >= 100.0) std::snprintf(buf, sizeof(buf), "%.0f Mbps", mbps);
-    else std::snprintf(buf, sizeof(buf), "%.1f Mbps", mbps);
-    return std::string(buf);
+    return std::string(FormatNetworkMbpsBuf(bytes_per_sec, buf, sizeof(buf)));
 }
 
 bool ContainsIgnoreCaseAscii(std::string_view haystack, std::string_view needle) {
@@ -100,7 +115,6 @@ int32_t KelvinToCelsius(double kelvin) {
 }
 
 bool ParsePdhInstancePid(std::wstring_view instance_name, uint32_t& out_pid) {
-    // Matches Windows PDH GPU instance names like "pid_1234_luid_0x00000000_0x0000d123_phys_0_eng_0_engtype_3D"
     const size_t pos = instance_name.find(L"pid_");
     if (pos == std::wstring_view::npos) return false;
     size_t i = pos + 4;

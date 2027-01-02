@@ -70,7 +70,7 @@ bool Application::InitializeImGui() {
         return false;
     }
 
-    icon_cache_.Initialize(dx11_.Device(), window_.Instance(), wake_event_);
+    icon_cache_.Initialize(dx11_.Device(), dx11_.Context(), window_.Instance(), wake_event_);
     imgui_initialized_ = true;
     return true;
 }
@@ -78,6 +78,7 @@ bool Application::InitializeImGui() {
 void Application::ShutdownImGui() {
     if (service_worker_.joinable()) service_worker_.join();
     if (inspector_worker_.joinable()) inspector_worker_.join();
+    if (lock_worker_.joinable()) lock_worker_.join();
     window_.CaptureGeometry(prefs_);
     SaveUserPrefs(prefs_);
 
@@ -478,7 +479,7 @@ void Application::DrawMiniMonitorBar(const SystemSnapshot* snap) {
             ImGui::Text("GPU %.0f%%", snap->gpu.utilization_percent);
         }
         ImGui::SameLine(0.0f, 12.0f);
-        ImGui::TextDisabled("%s", FormatNetworkMbps(snap->network.recv_bps + snap->network.sent_bps).c_str());
+        char nbuf[32]{}; ImGui::TextDisabled("%s", FormatNetworkMbpsBuf(snap->network.recv_bps + snap->network.sent_bps, nbuf, sizeof(nbuf)));
     } else {
         ImGui::TextDisabled("TaskBai Mini");
     }
@@ -495,6 +496,11 @@ void Application::DrawMiniMonitorBar(const SystemSnapshot* snap) {
     ImGui::SameLine(0.0f, 4.0f);
     if (DrawWindowControlButton("##MiniClose", WinCtrlIcon::Close, btn_w, btn_h, light)) {
         window_.Close();
+    }
+
+    if (ImGui::IsMouseDoubleClicked(0) && ImGui::GetIO().MousePos.x < (vp->Pos.x + w - btn_w * 2.0f - 16.0f)) {
+        window_.SetMiniMode(false);
+        SyncPollingScope();
     }
 }
 
@@ -1068,7 +1074,11 @@ void Application::DrawActionToolbar(const SystemSnapshot* snap) {
         for (size_t ri = 0; ri < 3; ++ri) {
             const auto [lbl, ms] = rates[ri];
             if (cur_ms == ms) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(accent.x, accent.y, accent.z, light ? 0.20f : 0.34f));
-            if (ImGui::Button(lbl, ImVec2(rate_w, btn_h))) snapshot_engine_.SetIntervalMs(ms);
+            if (ImGui::Button(lbl, ImVec2(rate_w, btn_h))) {
+                snapshot_engine_.SetIntervalMs(ms);
+                prefs_.refresh_interval_ms = ms;
+                SaveUserPrefs(prefs_);
+            }
             if (cur_ms == ms) ImGui::PopStyleColor();
             if (ri < 2) ImGui::SameLine(0.0f, g);
         }
@@ -1136,6 +1146,33 @@ void Application::DrawRunTaskModal() {
         if (ImGui::Button("Cancel", ImVec2(96.0f, 26.0f))) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
+}
+
+void Application::StartLockQueryAsync(std::string path_utf8) {
+    if (lock_busy_.exchange(true)) return;
+    if (lock_worker_.joinable()) lock_worker_.join();
+    lock_has_queried_ = true;
+    lock_result_.ok = true;
+    lock_result_.message = "Scanning file handles via Restart Manager...";
+    lock_result_.processes.clear();
+
+    lock_worker_ = std::thread([this, path = std::move(path_utf8)]() {
+        LockQueryResult res = FindLockingProcessesUtf8(path);
+        {
+            std::lock_guard<std::mutex> lock(lock_mutex_);
+            lock_pending_ = std::move(res);
+            lock_ready_ = true;
+        }
+        lock_busy_.store(false);
+        if (wake_event_ != nullptr) SetEvent(static_cast<HANDLE>(wake_event_));
+    });
+}
+
+void Application::PollCompletedLockQuery() {
+    std::lock_guard<std::mutex> lock(lock_mutex_);
+    if (!lock_ready_) return;
+    lock_result_ = std::move(lock_pending_);
+    lock_ready_ = false;
 }
 
 void Application::OpenProcessInspector(uint32_t pid, const std::string& display_name, const std::string& image_name) {
@@ -1259,16 +1296,16 @@ void Application::DrawProcessInspectorModal() {
                         ImGui::TextDisabled("No modules accessible (protected or elevated process).");
                     } else {
                         const std::string_view mf(inspector_mod_filter_);
-                        std::vector<size_t> vis;
-                        vis.reserve(r.loaded_modules.size());
+                        inspector_mod_indices_.clear();
+                        inspector_mod_indices_.reserve(r.loaded_modules.size());
                         for (size_t i = 0; i < r.loaded_modules.size(); ++i) {
-                            if (mf.empty() || ContainsIgnoreCaseAscii(r.loaded_modules[i], mf)) vis.push_back(i);
+                            if (mf.empty() || ContainsIgnoreCaseAscii(r.loaded_modules[i], mf)) inspector_mod_indices_.push_back(i);
                         }
                         ImGuiListClipper mclip;
-                        mclip.Begin(static_cast<int>(vis.size()));
+                        mclip.Begin(static_cast<int>(inspector_mod_indices_.size()));
                         while (mclip.Step()) {
                             for (int i = mclip.DisplayStart; i < mclip.DisplayEnd; ++i) {
-                                ImGui::TextUnformatted(r.loaded_modules[vis[static_cast<size_t>(i)]].c_str());
+                                ImGui::TextUnformatted(r.loaded_modules[inspector_mod_indices_[static_cast<size_t>(i)]].c_str());
                             }
                         }
                     }
@@ -1317,16 +1354,16 @@ void Application::DrawProcessInspectorModal() {
                         ImGui::TextDisabled("Environment block unavailable (access denied or protected process).");
                     } else {
                         const std::string_view ef(inspector_env_filter_);
-                        std::vector<size_t> vis;
-                        vis.reserve(r.env_vars.size());
+                        inspector_env_indices_.clear();
+                        inspector_env_indices_.reserve(r.env_vars.size());
                         for (size_t i = 0; i < r.env_vars.size(); ++i) {
-                            if (ef.empty() || ContainsIgnoreCaseAscii(r.env_vars[i], ef)) vis.push_back(i);
+                            if (ef.empty() || ContainsIgnoreCaseAscii(r.env_vars[i], ef)) inspector_env_indices_.push_back(i);
                         }
                         ImGuiListClipper eclip;
-                        eclip.Begin(static_cast<int>(vis.size()));
+                        eclip.Begin(static_cast<int>(inspector_env_indices_.size()));
                         while (eclip.Step()) {
                             for (int i = eclip.DisplayStart; i < eclip.DisplayEnd; ++i) {
-                                ImGui::TextUnformatted(r.env_vars[vis[static_cast<size_t>(i)]].c_str());
+                                ImGui::TextUnformatted(r.env_vars[inspector_env_indices_[static_cast<size_t>(i)]].c_str());
                             }
                         }
                     }
