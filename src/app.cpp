@@ -83,7 +83,7 @@ void Application::ShutdownImGui() {
 
     icon_cache_.Shutdown();
     if (!imgui_initialized_) return;
-    if (!ini_path_.empty()) {
+    if (!ini_path_.empty() && !skip_save_ini_on_exit_) {
         ImGui::SaveIniSettingsToDisk(ini_path_.c_str());
     }
     ImGui_ImplDX11_Shutdown();
@@ -204,9 +204,10 @@ void Application::ResetTableLayouts() {
     if (!ini_path_.empty()) {
         DeleteFileA(ini_path_.c_str());
     }
-    ImGui::ClearIniSettings();
+    skip_save_ini_on_exit_ = true;
+    ImGui::GetIO().IniFilename = nullptr;
     settings_ok_ = true;
-    settings_message_ = "Reset all saved table column layouts to defaults.";
+    settings_message_ = "Cleared saved table layouts. Restart TaskBai to apply defaults.";
 }
 
 void Application::HandleKeyboardShortcuts(const SystemSnapshot* snap) {

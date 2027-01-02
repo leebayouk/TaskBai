@@ -51,6 +51,13 @@ struct MemorySummary {
     double memory_load_percent = 0.0;
 };
 
+struct NetworkAdapterSample {
+    std::string name;
+    double recv_bps = 0.0;
+    double sent_bps = 0.0;
+    uint64_t link_speed_bps = 0;
+};
+
 struct NetworkSummary {
     double recv_bps = 0.0;
     double sent_bps = 0.0;
@@ -71,6 +78,8 @@ struct SystemSnapshot {
 
     MemorySummary memory{};
     NetworkSummary network{};
+    std::vector<NetworkAdapterSample> network_adapters;
+    std::vector<DiskDriveSample> disks;
     bool etw_net_active = false;
     double total_disk_read_bps = 0.0;
     double total_disk_write_bps = 0.0;

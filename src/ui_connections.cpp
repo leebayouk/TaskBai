@@ -1,4 +1,5 @@
 #include "app.hpp"
+#include "metrics.hpp"
 #include "ui_widgets.hpp"
 #include "imgui.h"
 
